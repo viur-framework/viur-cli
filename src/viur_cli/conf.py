@@ -159,9 +159,11 @@ class ProjectConfig(Config):
             self["format"] = old_format
             del self["default"]["format"]
 
-        assert self["format"] in ["1.0.0", "1.0.1", "1.1.0", "1.1.1", "1.2.0", self.VERSION], (
-            "Invalid formatversion, you have to fix it manually"
-        )
+        if self["format"] not in ["1.0.0", "1.0.1", "1.1.0", "1.1.1", "1.2.0", self.VERSION]:
+            # Raised instead of echo_fatal: the module-level loader swallows SystemExit and its output.
+            raise ValueError(
+                f"Invalid format version {self['format']!r} in {self.FILENAME}, you have to fix it manually"
+            )
 
         # Version 1.0.1
         if (pyodide_version := self["default"].get("pyodide")) and pyodide_version.startswith("v"):

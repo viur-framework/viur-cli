@@ -6,6 +6,9 @@ Run: uv run --with pytest pytest tests
 import importlib
 import io
 import json
+import os
+import subprocess
+import sys
 import tempfile
 import types
 import urllib.error
@@ -316,3 +319,37 @@ def test_config_load_closes_the_file(conf, monkeypatch):
 
     assert [f.mode for f in opened] == ["r", "w"]
     assert all(f.closed for f in opened)
+
+
+def _import_conf_in_subprocess(cwd, *flags):
+    """Import ``viur_cli.conf`` in a fresh interpreter started in ``cwd``; any network access fails."""
+    dead_proxy = "http://127.0.0.1:9"
+    return subprocess.run(
+        [sys.executable, *flags, "-c", "import os, viur_cli.conf; print(os.getcwd())"],
+        cwd=cwd,
+        env=os.environ | {"HTTP_PROXY": dead_proxy, "HTTPS_PROXY": dead_proxy, "NO_PROXY": ""},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+def test_migrate_rejects_unknown_format(conf):
+    _write_project(conf, format="9.9.9")
+    before = _read_project()
+
+    with pytest.raises(ValueError, match="Invalid format version '9.9.9'"):
+        conf.ProjectConfig()
+
+    assert _read_project() == before
+
+
+def test_migrate_rejects_unknown_format_in_optimized_mode(conf, tmp_path):
+    _write_project(conf, format="9.9.9")
+    before = _read_project()
+
+    result = _import_conf_in_subprocess(tmp_path, "-O")
+
+    assert result.returncode != 0
+    assert "Invalid format version '9.9.9'" in result.stderr
+    assert _read_project() == before
