@@ -209,3 +209,16 @@ def test_login_keeps_equal_signs_in_the_cookie_value(login, monkeypatch):
 
     assert result.get("value") is True
     assert login.scriptor_config["cookies"] == {"viur_cookie_test": "YWJjZA=="}
+
+
+def test_login_stores_the_cookie_in_a_config_without_cookies(login, monkeypatch):
+    monkeypatch.setattr(login, "scriptor_config", _FakeScriptorConfig())
+    monkeypatch.setattr(login, "PORT", _free_port())
+
+    servers, result, url = _start_login(login, monkeypatch)
+    assert _deliver_cookie(_redirect_target(url)) == 200
+    result["thread"].join(timeout=5)
+
+    assert result.get("value") is True
+    assert login.scriptor_config.get("cookies") == {"viur_cookie_test": "abc123"}
+    assert login.scriptor_config.saved
