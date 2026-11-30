@@ -5,10 +5,12 @@ Run: uv run --with pytest pytest tests
 
 import importlib
 import json
+import subprocess
 import types
 from pathlib import Path
 
 import pytest
+import requests
 from click.testing import CliRunner
 
 CLEAN_NPM_REPORT = {
@@ -218,3 +220,31 @@ def test_pip_audit_report_without_dependency_list_fails_check(mods, monkeypatch,
     _fake_audit(monkeypatch, mods.local, NO_BUILDS, pip_audit=(0, stdout))
 
     assert mods.local.do_checks(dev=False) is False
+
+
+def _fake_env(monkeypatch, local, user_info):
+    """Run `viur env` with no tool on the PATH; ``user_info`` replaces ``get_user_info``."""
+    monkeypatch.setattr(local, "config", FakeConfig({"default": {"builds": {}}}))
+    monkeypatch.setattr(local.shutil, "which", lambda tool: None)
+    monkeypatch.setattr(local, "get_user_info", user_info)
+    return CliRunner().invoke(local.env, [])
+
+
+def _raise(error):
+    def user_info():
+        raise error
+
+    return user_info
+
+
+@pytest.mark.parametrize(
+    "error",
+    [FileNotFoundError("gcloud"), subprocess.CalledProcessError(1, ["gcloud"]), requests.ConnectionError("offline")],
+    ids=["no-gcloud", "no-login", "offline"],
+)
+def test_env_finishes_without_user_info(mods, monkeypatch, error):
+    result = _fake_env(monkeypatch, mods.local, _raise(error))
+
+    assert result.exception is None, result.exception
+    assert result.exit_code == 0
+    assert "Not available" in result.output

@@ -169,8 +169,14 @@ def env(profile):
         click.echo(f"{failed_icon} gcloud")
 
     click.echo("\nYour default gcloud user Info:\n--------------------------------")
-    for k, v in get_user_info().items():
-        click.echo(f"{k}: {v}")
+    try:
+        user_info = get_user_info()
+    except Exception as e:
+        # Only the error type: the request carries an access token.
+        echo_error(f"Not available ({type(e).__name__}) - is gcloud installed and logged in?")
+    else:
+        for k, v in user_info.items():
+            click.echo(f"{k}: {v}")
 
 
 @cli.command()
