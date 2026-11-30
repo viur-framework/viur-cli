@@ -23,8 +23,14 @@ def cli(ctx):
     pipelines, packaged ViUR frontends). Run `viur project list` to see
     the resolved configuration of a profile.
     """
-    uv_version = subprocess.check_output(["uv", "self", "version"]).decode("utf-8")
+    # Only a hint about an outdated uv: commands that need uv report its absence themselves.
+    try:
+        uv_version = subprocess.check_output(["uv", "self", "version"], stderr=subprocess.DEVNULL).decode("utf-8")
+    except (OSError, subprocess.CalledProcessError):
+        return
     match = re.search(r"\b(\d+\.\d+\.\d+)\b", uv_version)
+    if not match:
+        return
     sys_uv = match.group(1)
 
     if semver.compare(sys_uv, MINIMAL_UV) < 0:
