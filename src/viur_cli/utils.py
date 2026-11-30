@@ -6,19 +6,21 @@ import typing
 import datetime
 import getpass
 import subprocess
+from pathlib import Path
 
 
 def rmdir(dir):
     """Recursively remove a folder, but only if it lives under the current working directory.
 
-    Refuses (via ``echo_fatal``) to delete anything outside the project
-    so a misconfigured ``project.json`` can't take out ``$HOME`` or
-    similar. Missing directories are silently ignored.
+    Refuses (via ``echo_fatal``) to delete the working directory itself
+    or anything outside of it, so a misconfigured ``project.json`` can't
+    take out the project, ``$HOME`` or similar. Symlinks are resolved
+    before the comparison. Missing directories are silently ignored.
     """
     # Verify the dir is part of the current folder
     dir = os.path.abspath(dir)
-    wdir = os.getcwd()
-    if wdir != os.path.commonpath((wdir, dir)):
+    # Resolved, because a symlink below the working directory may point anywhere.
+    if Path.cwd().resolve() not in Path(dir).resolve().parents:
         echo_fatal(f"Illegal path configuration, won't remove {dir!r}")
 
     # Remove it
