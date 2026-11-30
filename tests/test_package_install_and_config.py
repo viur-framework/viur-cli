@@ -4,11 +4,13 @@ Run: uv run --with pytest pytest tests
 """
 
 import importlib
+import json
 import types
 import urllib.request
 
 import pytest
 import requests
+from click.testing import CliRunner
 
 ADMIN_URL = "https://github.com/viur-framework/vi-admin/releases/download/v4.0.8/viur-vi.zip"
 
@@ -27,6 +29,24 @@ def package(tmp_path, monkeypatch):
     # viur_cli.conf writes config files into the cwd on import - keep them out of the repo.
     monkeypatch.chdir(tmp_path)
     return importlib.import_module("viur_cli.package")
+
+
+@pytest.fixture
+def conf(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    return importlib.import_module("viur_cli.conf")
+
+
+def _write_project(conf, **content):
+    """Write a ``project.json`` into the cwd that loads without a prompt or a release notes lookup."""
+    content = {"format": conf.ProjectConfig.VERSION, "cli-version": conf.cli_version, "default": {}} | content
+    with open("project.json", "w") as f:
+        json.dump(content, f)
+
+
+def _read_project():
+    with open("project.json") as f:
+        return json.load(f)
 
 
 class FakeConfig(dict):
@@ -82,3 +102,70 @@ def test_get_version_info_rejects_empty_version(package, monkeypatch, capsys, ve
 
     assert "version must not be empty" in capsys.readouterr().out
     assert config.saves == 0
+
+
+@pytest.mark.parametrize("software", ["admin", "scriptor", "vi"])
+@pytest.mark.parametrize(("version", "suffix"), [("latest", ""), ("4.0.8", " 4.0.8")])
+def test_get_version_info_writes_current_command_form(package, monkeypatch, software, version, suffix):
+    config = _use_config(monkeypatch, package)
+    _fake_release(monkeypatch, package, "v4.0.8")
+
+    package.get_version_info(software, version)
+
+    assert config["default"]["builds"][software]["command"] == f"viur {software} install{suffix}"
+    assert "install" in package.cli.commands[software].commands
+
+
+def test_migrate_rewrites_deprecated_install_commands(conf):
+    _write_project(
+        conf,
+        default={
+            "vi": "v3.0.0",
+            "builds": {
+                "admin": {"kind": "exec", "command": "viur package install admin", "version": "4.0.8"},
+                "scriptor": {"kind": "exec", "command": "viur package install scriptor 1.2.3", "version": "1.2.3"},
+                "all": {"kind": "exec", "command": "viur package install all"},
+                "chained": {"kind": "exec", "command": "make && viur package install admin"},
+                "fe": {"kind": "npm", "source": "fe", "command": "build"},
+            },
+        },
+        staging={"builds": {"admin": {"kind": "exec", "command": "viur package install admin 4.0.7"}}},
+    )
+
+    conf.ProjectConfig()
+
+    project = _read_project()
+    assert {name: build["command"] for name, build in project["default"]["builds"].items()} == {
+        "admin": "viur admin install",
+        "scriptor": "viur scriptor install 1.2.3",
+        # no single-command replacement exists, so this stays as written
+        "all": "viur package install all",
+        "chained": "make && viur admin install",
+        "fe": "build",
+        "vi": "viur vi install",
+    }
+    assert project["staging"]["builds"]["admin"]["command"] == "viur admin install 4.0.7"
+
+
+@pytest.mark.parametrize(
+    ("args", "installed", "hint"),
+    [
+        (["install", "admin", "4.0.8"], ("4.0.8", "admin", "default"), "viur admin install 4.0.8"),
+        (["update", "admin", "latest", "staging"], ("latest", "admin", "staging"), "viur admin update"),
+    ],
+)
+def test_deprecated_package_command_still_installs(package, monkeypatch, args, installed, hint):
+    _use_config(monkeypatch, package, {"admin": {"kind": "exec", "command": "viur admin install"}})
+    calls = []
+    monkeypatch.setattr(
+        package, "_install_admin", lambda version, target, profile: calls.append((version, target, profile))
+    )
+
+    result = CliRunner().invoke(package.package, args)
+
+    assert package.cli.commands["package"] is package.package
+    assert result.exit_code == 0, result.output
+    assert calls == [installed]
+    assert "will be removed in v4.0" in result.output
+    assert f"Use '{hint}' instead" in result.output
+    assert "v4.0" in package.package.help and "v3.2" not in package.package.help

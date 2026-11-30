@@ -61,7 +61,7 @@ def get_version_info(software: str, version: str) -> tuple[str, str]:
         if software not in config["default"]["builds"]:
             config["default"]["builds"][software] = {
                 "kind": "exec",
-                "command": f"viur package install {software} {version_str if version != 'latest' else ''}".strip(),
+                "command": f"viur {software} install {version_str if version != 'latest' else ''}".strip(),
             }
 
         if config["default"]["builds"][software].get("version") != version_str:
@@ -78,7 +78,7 @@ def get_version_info(software: str, version: str) -> tuple[str, str]:
     return real_version, download_url
 
 
-_DEPRECATION_REMOVED_IN = "v3.2"
+_DEPRECATION_REMOVED_IN = "v4.0"
 
 
 def _run_op(operation: str, component: str, profile: str, version: str = "latest") -> None:
@@ -137,7 +137,7 @@ def package(operation, component, profile, version):
     """[DEPRECATED] Use 'viur <component> <operation>' instead.
 
     The 'viur package …' surface is kept for backwards compatibility and
-    will be removed in v3.2. Prefer 'viur admin install', 'viur scriptor
+    will be removed in v4.0. Prefer 'viur admin install', 'viur scriptor
     update', etc.
     """
     new_form = f"viur {component} {operation}" + (

@@ -1,4 +1,5 @@
 import json
+import re
 import click
 import requests
 import os
@@ -89,6 +90,9 @@ class Config(dict):
         with open(self.FILENAME, "w") as f:
             json.dump(self, f, indent=4)
             f.write("\n")
+
+
+_DEPRECATED_INSTALL_COMMAND = re.compile(r"\bviur package install (admin|scriptor|vi)(?=\s|$)")
 
 
 class ProjectConfig(Config):
@@ -197,11 +201,18 @@ class ProjectConfig(Config):
             if entry in self["default"]:
                 version_value = self["default"][entry].lstrip("v")
                 self["default"]["builds"][entry] = {
-                    "command": f"viur package install {entry}",
+                    "command": f"viur {entry} install",
                     "kind": "exec",
                     "version": version_value,
                 }
                 del self["default"][entry]
+
+        # `viur package install <component>` is deprecated; version and profile keep their position
+        for profile in self.values():
+            builds = profile.get("builds") if isinstance(profile, dict) else None
+            for build in builds.values() if isinstance(builds, dict) else ():
+                if isinstance(build, dict) and isinstance(command := build.get("command"), str):
+                    build["command"] = _DEPRECATED_INSTALL_COMMAND.sub(r"viur \1 install", command)
 
         if format_version_updated:
             response = click.prompt(
