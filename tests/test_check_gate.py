@@ -6,6 +6,7 @@ Run: uv run --with pytest pytest tests
 import importlib
 import json
 import types
+from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
@@ -18,9 +19,14 @@ CLEAN_NPM_REPORT = {
     },
 }
 PROFILES = {
-    "default": {"sources_folder": "./sources", "builds": {"web": {"kind": "npm", "source": "web"}}},
+    "default": {
+        "sources_folder": "./sources",
+        "distribution_folder": "./deploy",
+        "builds": {"web": {"kind": "npm", "source": "web"}},
+    },
     "live": {
         "sources_folder": "./live-sources",
+        "distribution_folder": "./deploy-live",
         "builds": {
             "shop": {"kind": "npm", "source": "shop"},
             "docs": {"kind": "exec", "command": "make", "audit": "make audit"},
@@ -126,7 +132,7 @@ def test_deploy_app_checks_the_deployed_profile(mods, monkeypatch):
     assert seen == [((), {"dev": False, "profile": "live"})]
 
 
-NO_BUILDS = {"default": {"sources_folder": "./sources", "builds": {}}}
+NO_BUILDS = {"default": {"sources_folder": "./sources", "distribution_folder": "./deploy", "builds": {}}}
 VULNERABLE_PIP_REPORT = {"dependencies": [{"name": "x", "version": "1", "vulns": [{"id": "PYSEC-1"}]}]}
 
 
@@ -148,11 +154,39 @@ def test_pip_audit_that_cannot_run_fails_check(mods, monkeypatch, pip_audit, pas
     assert mods.local.do_checks(dev=False) is passes
 
 
-def test_pip_audit_failure_fails_check_outside_a_project(mods, monkeypatch):
-    _fake_audit(monkeypatch, mods.local, NO_BUILDS, pip_audit=(2, ""))
+def test_pip_audit_is_skipped_outside_a_project(mods, monkeypatch, capsys):
+    _, calls = _fake_audit(monkeypatch, mods.local, NO_BUILDS, pip_audit=(2, ""))
     monkeypatch.setattr(mods.local, "config", None)
 
+    assert mods.local.do_checks(dev=False) is True
+
+    # Without a project there is no requirements file, and pip-audit would only audit itself.
+    assert calls == []
+    assert "npm/pnpm audit and pip-audit" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("profile", "requirements"), [("default", "deploy"), ("live", "deploy-live")])
+def test_pip_audit_reads_the_deployed_requirements(mods, monkeypatch, profile, requirements):
+    _, calls = _fake_audit(monkeypatch, mods.local, PROFILES)
+
+    assert mods.local.do_checks(dev=False, profile=profile) is True
+
+    (cmd,) = [cmd for cmd, _ in calls if cmd[0] == "uvx"]
+    assert cmd[cmd.index("-r") + 1] == str(Path(requirements) / "requirements.txt")
+    # Resolving through pip would build sdists and audit versions that are not the pinned ones.
+    assert "--disable-pip" in cmd
+    assert "--no-deps" not in cmd
+
+
+def test_pip_audit_without_requirements_file_fails_check(mods, monkeypatch, capsys):
+    # What pip-audit really does for a missing, empty or unhashed file: exit 1, nothing on stdout.
+    _fake_audit(monkeypatch, mods.local, NO_BUILDS, pip_audit=(1, ""))
+
     assert mods.local.do_checks(dev=False) is False
+
+    out = capsys.readouterr().out
+    assert str(Path("deploy") / "requirements.txt") in out
+    assert "viur update requirements default" in out
 
 
 def test_env_lists_builds_without_version(mods, monkeypatch):
