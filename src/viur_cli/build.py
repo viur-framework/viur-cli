@@ -16,8 +16,8 @@ def _build(conf, name, build_cfg, additional_args):
         build_cfg: The build entry itself. Required keys depend on
             ``kind``:
 
-            * ``kind == "npm"`` / ``"pnpm"`` — needs ``command`` (the npm
-              script name to run); ``source`` (relative to
+            * ``kind == "npm"`` / ``"pnpm"`` — needs ``command`` (the name of
+              the ``package.json`` script to run); ``source`` (relative to
               ``conf['sources_folder']``) defaults to the sources
               folder itself.
             * ``kind == "exec"`` — needs ``command`` (a shell string
@@ -70,7 +70,7 @@ def _clean(conf, name, build_cfg):
     utils.echo_info(f"""- cleaning {build_cfg["kind"]} {name}""")
 
     match build_cfg["kind"]:
-        # for npm, drop the target folder and node_modules (npm)
+        # for npm and pnpm, drop the target folder and node_modules
         case "npm" | "pnpm":
             if target_dir := build_cfg.get("target"):
                 if not utils.is_plain_folder_name(target_dir):
