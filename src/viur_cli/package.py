@@ -16,6 +16,9 @@ REPOS = {
     "scriptor": ("viur-framework/viur-scriptor", "source.zip"),
 }
 
+_API_TIMEOUT = 10
+"""Seconds the GitHub API may take to connect or to send data before the lookup is given up."""
+
 
 def get_version_info(software: str, version: str) -> tuple[str, str]:
     """Resolve a version label into a concrete `(version, download_url)` tuple.
@@ -51,7 +54,7 @@ def get_version_info(software: str, version: str) -> tuple[str, str]:
     else:
         url = f"https://api.github.com/repos/{repo}/releases/tags/v{version}"
 
-    if not (req := requests.get(url)).ok:
+    if not (req := requests.get(url, timeout=_API_TIMEOUT)).ok:
         echo_error(f"Error while fetching version info (request failed): {req.status_code} {req.reason}")
         real_version = None  # Unknown
     else:

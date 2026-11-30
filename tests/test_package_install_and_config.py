@@ -534,3 +534,19 @@ def test_migrate_rewrites_install_all(conf, command, migrated):
     conf.ProjectConfig()
 
     assert _read_project()["default"]["builds"]["frontends"]["command"] == migrated
+
+
+def test_get_version_info_queries_github_with_timeout(package, monkeypatch):
+    _use_config(monkeypatch, package)
+    calls = []
+
+    def get(url, **kwargs):
+        calls.append((url, kwargs.get("timeout")))
+        return types.SimpleNamespace(ok=True, json=lambda: {"name": "v4.0.8"})
+
+    monkeypatch.setattr(package.requests, "get", get)
+
+    package.get_version_info("admin", "4.0.8")
+
+    assert [url for url, _ in calls] == ["https://api.github.com/repos/viur-framework/vi-admin/releases/tags/v4.0.8"]
+    assert calls[0][1] and calls[0][1] > 0
