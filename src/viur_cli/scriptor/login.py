@@ -13,6 +13,9 @@ PORT = 60_000
 
 def callback_app(environ: dict, start_response):
     qs = urllib.parse.parse_qs(environ["QUERY_STRING"])
+    if "cookie" not in qs or "app" not in qs:
+        start_response("400 Bad Request", [("Content-Type", "text/plain; charset=utf-8")])
+        return [b"This is not a login callback."]
     callback_app.cookie.set(qs["cookie"][0])
     callback_app.app.set(qs["app"][0])
     start_response("200 OK", [("Content-Type", "text/plain; charset=utf-8")])
@@ -82,7 +85,10 @@ def ensure_login(
             print("Open this URL in your browser:")
             print(url)
 
-        httpd.handle_request()  # serve one request, then exit
+        # Anything else that talks to the port (favicon request, port scan) must not end the wait.
+        callback_app.cookie.set(None)
+        while callback_app.cookie.get() is None:
+            httpd.handle_request()
 
         cookie_str: str = callback_app.cookie.get()
         key, value = cookie_str.split(";", 1)[0].split("=", 1)

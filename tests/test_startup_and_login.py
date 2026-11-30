@@ -8,6 +8,7 @@ import queue
 import socket
 import subprocess
 import threading
+import urllib.error
 import urllib.parse
 import urllib.request
 import warnings
@@ -130,10 +131,17 @@ def _redirect_target(url):
 
 def _deliver_cookie(target, cookie="viur_cookie_test=abc123; Path=/; HttpOnly"):
     query = urllib.parse.urlencode({"cookie": cookie, "app": "test"})
+    return _get(f"{target}?{query}")
+
+
+def _get(url):
     # No proxy: the callback must be reached directly on this machine.
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    with opener.open(f"{target}?{query}", timeout=5) as response:
-        return response.status
+    try:
+        with opener.open(url, timeout=5) as response:
+            return response.status
+    except urllib.error.HTTPError as e:
+        return e.code
 
 
 def test_login_callback_listens_on_loopback_only(login, monkeypatch):
@@ -235,3 +243,37 @@ def test_login_does_not_print_the_cookie(login, monkeypatch, capsys):
     captured = capsys.readouterr()
     assert "abc123" not in captured.out + captured.err
     assert "cookie=" not in captured.out + captured.err
+
+
+def test_login_ignores_requests_that_are_not_the_callback(login, monkeypatch):
+    monkeypatch.setattr(login, "PORT", _free_port())
+
+    servers, result, url = _start_login(login, monkeypatch)
+    target = _redirect_target(url)
+
+    assert _get(f"{target}/favicon.ico") == 400
+    assert _get(f"{target}/?app=test") == 400
+    assert _get(f"{target}/?cookie=&app=test") == 400
+    assert result["thread"].is_alive()
+
+    assert _deliver_cookie(target) == 200
+    result["thread"].join(timeout=5)
+
+    assert result.get("value") is True
+    assert login.scriptor_config["cookies"] == {"viur_cookie_test": "abc123"}
+
+
+def test_login_can_be_interrupted(login, monkeypatch):
+    make_server = login.make_server
+
+    def interrupted(*args, **kwargs):
+        httpd = make_server(*args, **kwargs)
+        httpd.handle_request = lambda: (_ for _ in ()).throw(KeyboardInterrupt())
+        return httpd
+
+    monkeypatch.setattr(login, "PORT", _free_port())
+    monkeypatch.setattr(login, "make_server", interrupted)
+    monkeypatch.setattr(login.webbrowser, "open", lambda url: None)
+
+    with pytest.raises(KeyboardInterrupt):
+        login.ensure_login("", host="https://viur.invalid")
