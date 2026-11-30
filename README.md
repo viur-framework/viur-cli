@@ -195,8 +195,8 @@ step that depends on another one has to come after it.
 
 | Kind | Needs | Does |
 |---|---|---|
-| `npm` | `source`, `command` | `npm install` and `npm run <command>` in `<sources_folder>/<source>` |
-| `pnpm` | `source`, `command` | same as `npm`, using `pnpm install` and `pnpm run <command>` |
+| `npm` | `command`, optionally `source` | `npm install` and `npm run <command>` in `<sources_folder>/<source>`, without `source` in the sources folder itself |
+| `pnpm` | `command`, optionally `source` | same as `npm`, using `pnpm install` and `pnpm run <command>` |
 | `exec` | `command` | runs the shell command in the project root |
 
 Three optional keys apply to all kinds: `clean` is a shell command that
@@ -206,6 +206,10 @@ that `viur check` runs in the project root instead of the built-in audit
 folder below the deploy folder into which `viur admin|vi|scriptor install`
 unpacks a bundle, defaulting to the component name. `version` on a frontend
 bundle entry is recorded by the install command and used by `update`.
+
+For `npm` and `pnpm` entries, `viur build clean` also deletes the `target`
+folder below the deploy folder. `target` must be a plain folder name there - no
+path separator, not `.` or `..` - otherwise `viur build clean` aborts.
 
 ### Version placeholders
 
