@@ -1,6 +1,7 @@
 import contextlib
 import itertools
 import json
+import re
 import sys
 import threading
 import time
@@ -175,7 +176,7 @@ def env(profile):
 @cli.command()
 @click.option("--dev", "-d", is_flag=True, default=False)
 def check(dev):
-    """Audit Python (pip-audit) and npm (npm audit) dependencies for known vulnerabilities."""
+    """Audit Python (pip-audit) and npm/pnpm (npm/pnpm audit) dependencies for known vulnerabilities."""
 
     if do_checks(dev):
         utils.echo_info("\U00002714 No vulnerabilities found.")
@@ -216,8 +217,23 @@ def _spinner(message):
         sys.stdout.flush()
 
 
+def _pnpm_audit_is_reliable() -> bool:
+    """Tell whether the installed pnpm reports advisories correctly.
+
+    pnpm before 11.28.13 (11.x line) and before 12.22.0 can report advisories
+    as clean. An unreadable version counts as unreliable.
+
+    :return: ``True`` when ``pnpm audit`` can be trusted.
+    """
+    result = subprocess.run(["pnpm", "--version"], capture_output=True, text=True)
+    if not (match := re.match(r"(\d+)\.(\d+)\.(\d+)", result.stdout.strip())):
+        return False
+    version = tuple(int(part) for part in match.groups())
+    return version >= (12, 22, 0) or (11, 28, 13) <= version < (12, 0, 0)
+
+
 def do_checks(dev=True):
-    """Run Python (pip-audit) and npm (npm audit) vulnerability scans.
+    """Run Python (pip-audit) and npm/pnpm (npm/pnpm audit) vulnerability scans.
 
     Args:
         dev: Reserved for future filtering between dev/prod-only deps.
@@ -226,9 +242,11 @@ def do_checks(dev=True):
 
     Returns:
         ``True`` when no vulnerabilities were found across either scan,
-        ``False`` if at least one was reported. Tool failures are printed
-        but do not flip the return value to ``False`` unless the failure
-        actually surfaces a vulnerability.
+        ``False`` if at least one was reported or an npm/pnpm build could
+        not be audited (tool missing, pnpm too old, audit failed). A build
+        with an ``audit`` key runs that shell command instead of the
+        built-in audit and fails the check on any non-zero exit. pip-audit
+        failures are printed but do not flip the return value to ``False``.
     """
     has_vulnerabilities = False
 
@@ -270,80 +288,118 @@ def do_checks(dev=True):
                     click.echo("Run `uvx pip-audit --vulnerability-service osv` for per-package detail.")
                 click.echo()
 
-    # --- npm vulnerability check ---
-    if shutil.which("npm"):
-        conf = config.get_profile("default")
-        builds = conf.get("builds", {})
-        sources_folder = conf.get("sources_folder", "./sources")
-
-        # Collect all npm builds. Empty `source` is valid and means
-        # "audit at the sources_folder root" (npm workspace root).
-        npm_builds = []
-        for build_name, build_config in builds.items():
-            if build_config.get("kind") != "npm":
-                continue
-            source_path = build_config.get("source") or ""
-            audit_path = f"{sources_folder}/{source_path}".rstrip("/") if source_path else sources_folder
-            npm_builds.append({"name": build_name, "path": audit_path})
-
-        if not npm_builds:
-            click.echo("\n\n" + "=" * 60)
-            click.echo("No npm builds found in config - skipping npm audit")
-            click.echo("=" * 60)
-        else:
-            # Run audit for each npm build
-            for build in npm_builds:
-                try:
-                    npm_audit_dir = build["path"]
-
-                    with _spinner(f"Scanning npm dependencies ({build['name']})"):
-                        npm_result = subprocess.run(
-                            ["npm", "audit", "--json"],
-                            capture_output=True,
-                            text=True,
-                            cwd=npm_audit_dir,
-                        )
-
-                    npm_data = json.loads(npm_result.stdout, strict=False)
-
-                    metadata = npm_data.get("metadata", {})
-                    npm_data.get("vulnerabilities", {})
-
-                    vuln_counts = metadata.get("vulnerabilities", {})
-                    dependencies = metadata.get("dependencies", {})
-
-                    total_npm_vulns = vuln_counts.get("total", 0)
-
-                    if total_npm_vulns > 0:
-                        has_vulnerabilities = True
-
-                    # Display npm scan summary
-                    click.echo("\n\n" + "=" * 60)
-                    click.echo(f"npm Security Scan Results - {build['name']}")
-                    click.echo("=" * 60)
-                    click.echo(f"Build Path:             {npm_audit_dir}")
-                    click.echo(f"Total Dependencies:     {dependencies.get('total', 0)}")
-                    click.echo(f"Total Vulnerabilities:  {total_npm_vulns}")
-                    click.echo(f"  Critical:             {vuln_counts.get('critical', 0)}")
-                    click.echo(f"  High:                 {vuln_counts.get('high', 0)}")
-                    click.echo(f"  Moderate:             {vuln_counts.get('moderate', 0)}")
-                    click.echo(f"  Low:                  {vuln_counts.get('low', 0)}")
-                    click.echo(f"  Info:                 {vuln_counts.get('info', 0)}")
-                    click.echo("=" * 60)
-
-                    if total_npm_vulns > 0:
-                        click.echo(f"Run `npm audit` in {build['path']} for per-package detail.")
-                    click.echo()
-
-                except FileNotFoundError:
-                    echo_warning(f"npm audit directory not found: {build['path']}")
-                except json.JSONDecodeError as e:
-                    echo_error(f"Error parsing npm audit output for {build['name']}: {e}")
-                except Exception as e:
-                    echo_error(f"Unexpected error during npm security check for {build['name']}: {e}")
-    else:
+    # --- npm / pnpm vulnerability check ---
+    if config is None:
         click.echo("\n\n" + "=" * 60)
-        click.echo("npm not found - skipping npm audit")
+        click.echo("No project.json found - skipping npm/pnpm audit")
         click.echo("=" * 60)
+        return not has_vulnerabilities
+
+    conf = config.get_profile("default")
+    builds = conf.get("builds", {})
+    sources_folder = conf.get("sources_folder", "./sources")
+
+    # Collect all npm/pnpm builds. Empty `source` is valid and means
+    # "audit at the sources_folder root" (workspace root).
+    npm_builds = []
+    custom_audits = []
+    for build_name, build_config in builds.items():
+        if audit_cmd := build_config.get("audit"):
+            custom_audits.append((build_name, audit_cmd))
+            continue
+        if (tool := build_config.get("kind")) not in ("npm", "pnpm"):
+            continue
+        source_path = build_config.get("source") or ""
+        audit_path = f"{sources_folder}/{source_path}".rstrip("/") if source_path else sources_folder
+        npm_builds.append({"name": build_name, "path": audit_path, "tool": tool})
+
+    for build_name, audit_cmd in custom_audits:
+        utils.echo_info(f"Auditing {build_name}: {audit_cmd}")
+        # Exit code is the whole contract: 0 is clean, anything else fails the check.
+        if (exit_code := subprocess.run(audit_cmd, shell=True).returncode) != 0:
+            has_vulnerabilities = True
+            echo_error(f"Audit of {build_name} failed or reported vulnerabilities (exit {exit_code})")
+
+    if not npm_builds and not custom_audits:
+        click.echo("\n\n" + "=" * 60)
+        click.echo("No npm/pnpm builds found in config - skipping npm audit")
+        click.echo("=" * 60)
+
+    for build in npm_builds:
+        tool = build["tool"]
+        # A configured build that cannot be audited must not pass as clean.
+        if not shutil.which(tool):
+            has_vulnerabilities = True
+            echo_error(f"{tool} not found - cannot audit {build['name']}")
+            continue
+
+        try:
+            if tool == "pnpm" and not _pnpm_audit_is_reliable():
+                has_vulnerabilities = True
+                echo_error(
+                    f"pnpm is too old to audit {build['name']}: needs 11.28.13 / 12.22.0 or newer, "
+                    "older versions can report advisories as clean"
+                )
+                continue
+
+            npm_audit_dir = build["path"]
+
+            with _spinner(f"Scanning {tool} dependencies ({build['name']})"):
+                npm_result = subprocess.run(
+                    [tool, "audit", "--json"],
+                    capture_output=True,
+                    text=True,
+                    cwd=npm_audit_dir,
+                )
+
+            npm_data = json.loads(npm_result.stdout, strict=False)
+
+            metadata = npm_data.get("metadata", {})
+            vuln_counts = metadata.get("vulnerabilities")
+            if not vuln_counts or not isinstance(vuln_counts, dict):
+                # No counts: the audit itself failed (no lockfile, registry unreachable, ...).
+                has_vulnerabilities = True
+                output = (npm_result.stderr or npm_result.stdout)[:500]
+                echo_error(f"{tool} audit failed for {build['name']} (exit {npm_result.returncode}): {output}")
+                continue
+
+            severities = ("critical", "high", "moderate", "low", "info")
+
+            # npm reports a "total" and dependencies as {"total": n, ...};
+            # pnpm has no "total" and its overall count in "totalDependencies".
+            total_npm_vulns = vuln_counts.get("total", sum(vuln_counts.get(k, 0) for k in severities))
+            dependencies = metadata.get("dependencies", 0)
+            if isinstance(dependencies, dict):
+                dependencies = dependencies.get("total", 0)
+            else:
+                dependencies = metadata.get("totalDependencies", dependencies)
+
+            if total_npm_vulns > 0:
+                has_vulnerabilities = True
+
+            # Display scan summary
+            click.echo("\n\n" + "=" * 60)
+            click.echo(f"{tool} Security Scan Results - {build['name']}")
+            click.echo("=" * 60)
+            click.echo(f"Build Path:             {npm_audit_dir}")
+            click.echo(f"Total Dependencies:     {dependencies}")
+            click.echo(f"Total Vulnerabilities:  {total_npm_vulns}")
+            for severity in severities:
+                click.echo(f"  {severity.capitalize() + ':':<22}{vuln_counts.get(severity, 0)}")
+            click.echo("=" * 60)
+
+            if total_npm_vulns > 0:
+                click.echo(f"Run `{tool} audit` in {build['path']} for per-package detail.")
+            click.echo()
+
+        except FileNotFoundError:
+            has_vulnerabilities = True
+            echo_warning(f"{tool} audit directory not found: {build['path']}")
+        except json.JSONDecodeError as e:
+            has_vulnerabilities = True
+            echo_error(f"Error parsing {tool} audit output for {build['name']}: {e}")
+        except Exception as e:
+            has_vulnerabilities = True
+            echo_error(f"Unexpected error during {tool} security check for {build['name']}: {e}")
 
     return not has_vulnerabilities
