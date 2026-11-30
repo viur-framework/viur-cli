@@ -7,6 +7,7 @@ Run: uv run --with pytest pytest tests
 """
 
 import importlib
+import os
 import types
 from pathlib import Path
 
@@ -37,6 +38,23 @@ def project(mods, tmp_path, monkeypatch):
     # rmdir works relative to the cwd; never let it loose anywhere but below tmp_path.
     assert Path.cwd().resolve() == root.resolve()
     return root
+
+
+@pytest.fixture
+def tool_log(tmp_path, monkeypatch):
+    """Fake ``npm`` and ``pnpm`` on the PATH that only log the folder they run in; ``$HOME`` is a throwaway."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "tool.log"
+    for tool in ("npm", "pnpm"):
+        script = bin_dir / tool
+        script.write_text(f"#!/bin/sh\npwd -P >> '{log}'\n")
+        script.chmod(0o755)
+    (tmp_path / "home").mkdir()
+
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    return log
 
 
 def _profile(builds=None):
@@ -206,3 +224,14 @@ def test_clean_refuses_source_leaving_cwd(mods, project, source):
     assert (project.parent / "node_modules" / "pkg").is_dir()
     assert (project.parent / "outside" / "sub" / "node_modules" / "pkg").is_dir()
     _assert_untouched(project)
+
+
+@pytest.mark.parametrize("kind", ["npm", "pnpm"])
+@pytest.mark.parametrize("build_cfg", [{}, {"source": None}, {"source": ""}])
+def test_build_with_empty_sources_folder_runs_in_project(mods, project, tool_log, kind, build_cfg):
+    conf = {**_profile(), "sources_folder": ""}
+
+    mods.build._build(conf, "fe", {"kind": kind, "command": "build", **build_cfg}, ())
+
+    # once for "install", once for "run build"
+    assert tool_log.read_text().splitlines() == [str(project.resolve())] * 2

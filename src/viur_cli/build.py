@@ -32,10 +32,12 @@ def _build(conf, name, build_cfg, additional_args):
     utils.echo_info(f"""- {build_cfg["kind"]} {name}""")
     match build_cfg["kind"]:
         case "npm" | "pnpm" as tool:
+            # An empty path would leave a bare "cd", and that changes into $HOME.
+            source_dir = os.path.join(conf["sources_folder"], build_cfg.get("source") or "") or "."
             utils.system(
                 " && ".join(
                     (
-                        f"cd {os.path.join(conf['sources_folder'], build_cfg.get('source') or '')}",
+                        f"cd {source_dir}",
                         f"{tool} install",
                         f"{tool} run {build_cfg['command']}",
                     )
