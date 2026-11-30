@@ -521,7 +521,7 @@ def deploy(action, profile, name, ext, yes, skip_checks: bool, database, additio
 
         elif app_yaml.name != "app.yaml":
             # No substitution is used, but an different app.yaml name
-            additional_args = [f"--appyaml={app_yaml_tmp.resolve()}", *additional_args]
+            additional_args = [f"--appyaml={app_yaml.resolve()}", *additional_args]
 
         try:
             deploy_argv = [
