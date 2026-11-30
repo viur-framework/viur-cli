@@ -140,3 +140,24 @@ def test_login_callback_listens_on_loopback_only(login, monkeypatch):
     assert result["value"] is True
     assert login.scriptor_config["cookies"] == {"viur_cookie_test": "abc123"}
     assert login.scriptor_config.saved
+
+
+@pytest.fixture
+def occupied_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        sock.listen()
+        yield sock.getsockname()[1]
+
+
+def test_login_reports_occupied_port_without_traceback(login, monkeypatch, capsys, occupied_port):
+    opened = []
+    monkeypatch.setattr(login, "PORT", occupied_port)
+    monkeypatch.setattr(login.webbrowser, "open", opened.append)
+
+    assert login.ensure_login("", host="https://viur.invalid") is False
+
+    assert opened == []
+    out = capsys.readouterr().out
+    assert "ERROR" in out
+    assert str(occupied_port) in out

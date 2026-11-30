@@ -4,6 +4,7 @@ import urllib.parse
 import webbrowser
 from wsgiref.simple_server import make_server
 from ..conf import scriptor_config
+from ..utils import echo_error
 
 # The callback receives the session cookie, so it must not be reachable from other machines.
 HOST = "127.0.0.1"
@@ -28,8 +29,24 @@ def ensure_login(
     open_browser: bool = True,
     host: str = None,
 ) -> bool:
+    """Log in through the browser and store the session cookie in the scriptor config.
 
-    with make_server(HOST, PORT, callback_app) as httpd:
+    Starts a local callback server, sends the browser to ``get_cookie_for_app`` of the
+    ViUR instance and waits for the redirect that carries the cookie.
+
+    :param app: Project id; used to build the host when ``host`` is not given.
+    :param open_browser: Open the login URL in the browser; when ``False`` it is only printed.
+    :param host: Base URL of the ViUR instance, defaults to ``https://{app}.appspot.com``.
+    :return: ``True`` once the cookie is stored, ``False`` when the callback server
+        cannot be started.
+    """
+    try:
+        httpd = make_server(HOST, PORT, callback_app)
+    except OSError as e:
+        echo_error(f"Cannot listen on {HOST}:{PORT} for the login callback: {e.strerror or e}")
+        return False
+
+    with httpd:
         sa = httpd.socket.getsockname()
         print("Serving HTTP on", sa[0], "port", sa[1], "...")
 
