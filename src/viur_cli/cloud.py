@@ -510,6 +510,9 @@ def deploy(action, profile, name, ext, yes, skip_checks: bool, database, additio
             echo_warning(f"Restoring {app_yaml} from {app_yaml_leftover}, left behind by an interrupted deploy")
             app_yaml_leftover.rename(app_yaml)
 
+        if "appyaml_substitition" in conf:
+            echo_warning('The config key "appyaml_substitition" is deprecated, rename it to "appyaml_substitution"')
+
         try:
             # "appyaml_substitition" is the deprecated misspelling of the key, existing project.json files use it
             if appyaml_substitution := conf.get("appyaml_substitution", conf.get("appyaml_substitition")):

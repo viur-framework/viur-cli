@@ -276,3 +276,22 @@ def test_hidden_appyaml_is_left_alone_for_a_custom_appyaml(cloud, monkeypatch):
     assert len(seen) == 1
     assert sorted(path.name for path in Path("deploy").iterdir()) == [".app.yaml", "app-dev.yaml"]
     assert Path("deploy/.app.yaml").read_text() == "other"
+
+
+@pytest.mark.parametrize(
+    ("profile_keys", "warns"),
+    [
+        ({"appyaml_substitition": True}, True),
+        ({"appyaml_substitition": False}, True),
+        ({"appyaml_substitition": True, "appyaml_substitution": True}, True),
+        ({"appyaml_substitution": True}, False),
+        ({}, False),
+    ],
+)
+def test_misspelled_substitution_key_warns(cloud, monkeypatch, capsys, profile_keys, warns):
+    _deploy(monkeypatch, cloud, **profile_keys)
+
+    out = capsys.readouterr().out
+    assert ("WARNING" in out) is warns
+    assert ('"appyaml_substitition" is deprecated' in out) is warns
+    assert ('"appyaml_substitution"' in out) is warns
