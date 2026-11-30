@@ -106,7 +106,7 @@ The reference is generated from the code and lives at
 |---|---|
 | `viur create <name>` | clone `viur-base` into `./<name>` and run its setup wizard |
 | `viur run [profile]` | start the app locally via `app_server` |
-| `viur check [--dev]` | audit Python and npm/pnpm dependencies for known vulnerabilities |
+| `viur check [profile] [--dev]` | audit Python dependencies and the npm/pnpm builds of the profile for known vulnerabilities |
 | `viur build release [profile]` | run every entry of the profile's `builds` section in declaration order |
 | `viur build app <name>` | run a single build entry |
 | `viur build clean [name]` | drop build artifacts of one or all entries |
