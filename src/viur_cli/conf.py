@@ -277,10 +277,13 @@ class ScriptorConfig(Config):
 # use these globals will hit the original error path on first access — that's
 # the right place to surface the message. The proper fix (lazy / dataclass
 # config) is deferred to a later branch.
+_cwd = os.getcwd()
 with _contextlib.redirect_stderr(_io.StringIO()), _contextlib.redirect_stdout(_io.StringIO()):
     try:
         config = ProjectConfig()
         scriptor_config = ScriptorConfig(path=config.path)
     except SystemExit:
+        # the lookup walked up to `/`; return to where the user called us (e.g. for `viur create`)
+        os.chdir(_cwd)
         config = None
         scriptor_config = None
