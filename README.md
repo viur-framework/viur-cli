@@ -49,7 +49,7 @@ What comes with it:
 | [`gcloud`](https://cloud.google.com/sdk) | `viur run` (login check) and everything under `viur cloud` |
 | `git` | `viur create` and the `$(ref)` placeholder |
 | `npm` | builds of `kind: npm` and their audit in `viur check` |
-| `pnpm` | builds of `kind: pnpm` and their audit in `viur check`; the audit needs pnpm 11.28.13 / 12.22.0 or newer, older versions can report advisories as clean |
+| `pnpm` | builds of `kind: pnpm` and their audit in `viur check`; the audit needs pnpm 11.28.13 / 12.22.0 or newer, older versions can report advisories as clean and fail the check |
 | [`app_server`](https://github.com/viur-framework/viur-app_server) | the local development server behind `viur run`; installed as a dependency of `viur-cli` |
 
 macOS and Linux. The CLI warns at start when `uv` is older than the version it
@@ -196,8 +196,10 @@ step that depends on another one has to come after it.
 | `pnpm` | `source`, `command` | same as `npm`, using `pnpm install` and `pnpm run <command>` |
 | `exec` | `command` | runs the shell command in the project root |
 
-Two optional keys apply to all kinds: `clean` is a shell command that
-`viur build clean` runs after its own cleanup, and `target` overrides the
+Three optional keys apply to all kinds: `clean` is a shell command that
+`viur build clean` runs after its own cleanup, `audit` is a shell command
+that `viur check` runs in the project root instead of the built-in audit
+(exit code 0 passes, anything else fails the check), and `target` overrides the
 folder below the deploy folder into which `viur admin|vi|scriptor install`
 unpacks a bundle, defaulting to the component name. `version` on a frontend
 bundle entry is recorded by the install command and used by `update`.

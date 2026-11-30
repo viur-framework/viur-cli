@@ -1,6 +1,7 @@
 import contextlib
 import itertools
 import json
+import re
 import sys
 import threading
 import time
@@ -216,6 +217,21 @@ def _spinner(message):
         sys.stdout.flush()
 
 
+def _pnpm_audit_is_reliable() -> bool:
+    """Tell whether the installed pnpm reports advisories correctly.
+
+    pnpm before 11.28.13 (11.x line) and before 12.22.0 can report advisories
+    as clean. An unreadable version counts as unreliable.
+
+    :return: ``True`` when ``pnpm audit`` can be trusted.
+    """
+    result = subprocess.run(["pnpm", "--version"], capture_output=True, text=True)
+    if not (match := re.match(r"(\d+)\.(\d+)\.(\d+)", result.stdout.strip())):
+        return False
+    version = tuple(int(part) for part in match.groups())
+    return version >= (12, 22, 0) or (11, 28, 13) <= version < (12, 0, 0)
+
+
 def do_checks(dev=True):
     """Run Python (pip-audit) and npm/pnpm (npm/pnpm audit) vulnerability scans.
 
@@ -226,9 +242,11 @@ def do_checks(dev=True):
 
     Returns:
         ``True`` when no vulnerabilities were found across either scan,
-        ``False`` if at least one was reported. Tool failures are printed
-        but do not flip the return value to ``False`` unless the failure
-        actually surfaces a vulnerability.
+        ``False`` if at least one was reported or an npm/pnpm build could
+        not be audited (tool missing, pnpm too old, audit failed). A build
+        with an ``audit`` key runs that shell command instead of the
+        built-in audit and fails the check on any non-zero exit. pip-audit
+        failures are printed but do not flip the return value to ``False``.
     """
     has_vulnerabilities = False
 
@@ -271,6 +289,12 @@ def do_checks(dev=True):
                 click.echo()
 
     # --- npm / pnpm vulnerability check ---
+    if config is None:
+        click.echo("\n\n" + "=" * 60)
+        click.echo("No project.json found - skipping npm/pnpm audit")
+        click.echo("=" * 60)
+        return not has_vulnerabilities
+
     conf = config.get_profile("default")
     builds = conf.get("builds", {})
     sources_folder = conf.get("sources_folder", "./sources")
@@ -278,27 +302,46 @@ def do_checks(dev=True):
     # Collect all npm/pnpm builds. Empty `source` is valid and means
     # "audit at the sources_folder root" (workspace root).
     npm_builds = []
+    custom_audits = []
     for build_name, build_config in builds.items():
+        if audit_cmd := build_config.get("audit"):
+            custom_audits.append((build_name, audit_cmd))
+            continue
         if (tool := build_config.get("kind")) not in ("npm", "pnpm"):
             continue
         source_path = build_config.get("source") or ""
         audit_path = f"{sources_folder}/{source_path}".rstrip("/") if source_path else sources_folder
         npm_builds.append({"name": build_name, "path": audit_path, "tool": tool})
 
-    if not npm_builds:
+    for build_name, audit_cmd in custom_audits:
+        utils.echo_info(f"Auditing {build_name}: {audit_cmd}")
+        # Exit code is the whole contract: 0 is clean, anything else fails the check.
+        if (exit_code := subprocess.run(audit_cmd, shell=True).returncode) != 0:
+            has_vulnerabilities = True
+            echo_error(f"Audit of {build_name} failed or reported vulnerabilities (exit {exit_code})")
+
+    if not npm_builds and not custom_audits:
         click.echo("\n\n" + "=" * 60)
         click.echo("No npm/pnpm builds found in config - skipping npm audit")
         click.echo("=" * 60)
 
     for build in npm_builds:
         tool = build["tool"]
+        # A configured build that cannot be audited must not pass as clean.
         if not shutil.which(tool):
-            click.echo("\n\n" + "=" * 60)
-            click.echo(f"{tool} not found - skipping {tool} audit ({build['name']})")
-            click.echo("=" * 60)
+            has_vulnerabilities = True
+            echo_error(f"{tool} not found - cannot audit {build['name']}")
             continue
 
         try:
+            if tool == "pnpm" and not _pnpm_audit_is_reliable():
+                has_vulnerabilities = True
+                echo_error(
+                    f"pnpm is too old to audit {build['name']}: needs 11.28.13 / 12.22.0 or newer, "
+                    "older versions can report advisories as clean"
+                )
+                continue
+
             npm_audit_dir = build["path"]
 
             with _spinner(f"Scanning {tool} dependencies ({build['name']})"):
@@ -312,7 +355,14 @@ def do_checks(dev=True):
             npm_data = json.loads(npm_result.stdout, strict=False)
 
             metadata = npm_data.get("metadata", {})
-            vuln_counts = metadata.get("vulnerabilities", {})
+            vuln_counts = metadata.get("vulnerabilities")
+            if not vuln_counts or not isinstance(vuln_counts, dict):
+                # No counts: the audit itself failed (no lockfile, registry unreachable, ...).
+                has_vulnerabilities = True
+                output = (npm_result.stderr or npm_result.stdout)[:500]
+                echo_error(f"{tool} audit failed for {build['name']} (exit {npm_result.returncode}): {output}")
+                continue
+
             severities = ("critical", "high", "moderate", "low", "info")
 
             # npm reports a "total" and dependencies as {"total": n, ...};
@@ -343,10 +393,13 @@ def do_checks(dev=True):
             click.echo()
 
         except FileNotFoundError:
+            has_vulnerabilities = True
             echo_warning(f"{tool} audit directory not found: {build['path']}")
         except json.JSONDecodeError as e:
+            has_vulnerabilities = True
             echo_error(f"Error parsing {tool} audit output for {build['name']}: {e}")
         except Exception as e:
+            has_vulnerabilities = True
             echo_error(f"Unexpected error during {tool} security check for {build['name']}: {e}")
 
     return not has_vulnerabilities
