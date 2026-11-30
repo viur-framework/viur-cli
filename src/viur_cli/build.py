@@ -2,6 +2,7 @@
 
 import click
 import os
+import shlex
 from .conf import config
 from .cli import cli
 from . import utils
@@ -37,7 +38,7 @@ def _build(conf, name, build_cfg, additional_args):
             utils.system(
                 " && ".join(
                     (
-                        f"cd {source_dir}",
+                        f"cd {shlex.quote(source_dir)}",
                         f"{tool} install",
                         f"{tool} run {build_cfg['command']}",
                     )

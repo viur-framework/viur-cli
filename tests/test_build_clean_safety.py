@@ -235,3 +235,35 @@ def test_build_with_empty_sources_folder_runs_in_project(mods, project, tool_log
 
     # once for "install", once for "run build"
     assert tool_log.read_text().splitlines() == [str(project.resolve())] * 2
+
+
+@pytest.mark.parametrize("kind", ["npm", "pnpm"])
+def test_build_changes_into_source_with_spaces(mods, project, tool_log, kind):
+    (project / "sources" / "my app").mkdir()
+
+    mods.build._build(_profile(), "fe", {"kind": kind, "source": "my app", "command": "build"}, ())
+
+    assert tool_log.read_text().splitlines() == [str((project / "sources" / "my app").resolve())] * 2
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "fe; touch INJECTED #",
+        "fe && touch INJECTED #",
+        "fe | touch INJECTED #",
+        "$(touch INJECTED)",
+        "`touch INJECTED`",
+        "fe'; touch INJECTED #",
+        'fe"; touch INJECTED #',
+        "fe\ntouch INJECTED #",
+    ],
+)
+def test_build_does_not_run_shell_code_from_source(mods, project, tool_log, source):
+    # No such folder exists, so the "cd" fails and the build aborts.
+    with pytest.raises(SystemExit):
+        mods.build._build(_profile(), "fe", {"kind": "npm", "source": source, "command": "build"}, ())
+
+    assert not list(project.parent.rglob("INJECTED"))
+    assert not tool_log.exists()
+    _assert_untouched(project)
