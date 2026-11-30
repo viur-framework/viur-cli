@@ -342,13 +342,14 @@ def _import_conf_in_subprocess(cwd, *flags):
     )
 
 
-def test_migrate_rejects_unknown_format(conf):
+def test_migrate_rejects_unknown_format(conf, capsys):
     _write_project(conf, format="9.9.9")
     before = _read_project()
 
-    with pytest.raises(ValueError, match="Invalid format version '9.9.9'"):
+    with pytest.raises(SystemExit):
         conf.ProjectConfig()
 
+    assert "Invalid format version '9.9.9'" in capsys.readouterr().out
     assert _read_project() == before
 
 
@@ -359,7 +360,7 @@ def test_migrate_rejects_unknown_format_in_optimized_mode(conf, tmp_path):
     result = _import_conf_in_subprocess(tmp_path, "-O")
 
     assert result.returncode != 0
-    assert "Invalid format version '9.9.9'" in result.stderr
+    assert "Invalid format version '9.9.9'" in result.stdout
     assert _read_project() == before
 
 
@@ -717,3 +718,42 @@ def test_migrate_saves_keys_it_had_to_add(conf, missing):
     project = _read_project()
     assert project["format"] == "2.0.0"
     assert project["default"]["builds"] == {}
+
+
+def test_import_reports_invalid_json_in_project_file(conf, tmp_path):
+    pathlib.Path("project.json").write_text('{"default": {')
+
+    result = _import_conf_in_subprocess(tmp_path)
+
+    assert result.returncode == 1
+    assert "The configuration in project.json contains invalid JSON" in result.stdout
+    assert "Traceback" not in result.stderr
+    assert pathlib.Path("project.json").read_text() == '{"default": {'
+
+
+def test_import_reports_invalid_json_in_scriptor_config(conf, tmp_path):
+    _write_project(conf, default={"builds": {}})
+    pathlib.Path("viur_scriptor_config.json").write_text("not json")
+
+    result = _import_conf_in_subprocess(tmp_path)
+
+    assert result.returncode == 1
+    assert "The configuration in viur_scriptor_config.json contains invalid JSON" in result.stdout
+
+
+def test_import_reports_unknown_format_without_traceback(conf, tmp_path):
+    _write_project(conf, format="9.9.9")
+
+    result = _import_conf_in_subprocess(tmp_path)
+
+    assert result.returncode == 1
+    assert "Invalid format version '9.9.9' in project.json" in result.stdout
+    assert "Traceback" not in result.stderr
+
+
+def test_import_inside_a_project_stays_quiet(conf, tmp_path):
+    _write_project(conf, default={"builds": {}})
+
+    result = _import_conf_in_subprocess(tmp_path)
+
+    assert (result.returncode, result.stdout.strip(), result.stderr) == (0, str(tmp_path), "")

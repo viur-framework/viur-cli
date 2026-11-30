@@ -10,6 +10,15 @@ from .utils import echo_error, echo_fatal, echo_info
 from .version import __version__ as cli_version
 
 
+class ConfigNotFound(SystemExit):
+    """Exit raised by :meth:`Config.load` when no parent folder holds the config file.
+
+    Lets a caller tell "not inside a project" apart from a config file
+    that exists but cannot be used; uncaught it ends the process like
+    any other fatal error.
+    """
+
+
 class Config(dict):
     """Dict-backed JSON config file with parent-dir auto-discovery and a migration hook.
 
@@ -62,7 +71,8 @@ class Config(dict):
                     self.load()
                     return
                 else:
-                    echo_fatal(f"{self.FILENAME} not found - please check if you are in the right folder.")
+                    echo_error(f"{self.FILENAME} not found - please check if you are in the right folder.")
+                    raise ConfigNotFound(1)
 
         if changed:
             echo_info(f"Project root is {os.getcwd()}")
@@ -183,10 +193,7 @@ class ProjectConfig(Config):
             del self["default"]["format"]
 
         if self["format"] not in ["1.0.0", "1.0.1", "1.1.0", "1.1.1", "1.2.0", self.VERSION]:
-            # Raised instead of echo_fatal: the module-level loader swallows SystemExit and its output.
-            raise ValueError(
-                f"Invalid format version {self['format']!r} in {self.FILENAME}, you have to fix it manually"
-            )
+            echo_fatal(f"Invalid format version {self['format']!r} in {self.FILENAME}, you have to fix it manually")
 
         # Version 1.0.1
         if (pyodide_version := self["default"].get("pyodide")) and pyodide_version.startswith("v"):
@@ -310,21 +317,23 @@ class ScriptorConfig(Config):
 
 
 # Create specific configs.
-# v3 transitional patch: ProjectConfig() / ScriptorConfig() call sys.exit(1)
-# at module import time when project.json is missing. We swallow the SystemExit
-# so module import succeeds outside a viur project (e.g. for `viur --help`).
-# Stderr is redirected during the call so the auto-init's "project.json not
-# found" message doesn't spam every CLI invocation. Consumers that actually
-# use these globals will hit the original error path on first access — that's
-# the right place to surface the message. The proper fix (lazy / dataclass
-# config) is deferred to a later branch.
+# v3 transitional patch: both are loaded at import time. Outside a viur project
+# that must not fail or print anything, so the import also works for commands
+# that need no project (e.g. `viur --help`, `viur create`); `config` is None
+# then. A project file that exists but cannot be used is fatal, and the output
+# held back so far is shown. The proper fix (lazy / dataclass config) is
+# deferred to a later branch.
 _cwd = os.getcwd()
-with _contextlib.redirect_stderr(_io.StringIO()), _contextlib.redirect_stdout(_io.StringIO()):
-    try:
+_output = _io.StringIO()
+try:
+    with _contextlib.redirect_stderr(_output), _contextlib.redirect_stdout(_output):
         config = ProjectConfig()
         scriptor_config = ScriptorConfig(path=config.path)
-    except SystemExit:
-        # the lookup walked up to `/`; return to where the user called us (e.g. for `viur create`)
-        os.chdir(_cwd)
-        config = None
-        scriptor_config = None
+except ConfigNotFound:
+    # the lookup walked up to `/`; return to where the user called us (e.g. for `viur create`)
+    os.chdir(_cwd)
+    config = None
+    scriptor_config = None
+except SystemExit:
+    click.echo(_output.getvalue(), nl=False)
+    raise
