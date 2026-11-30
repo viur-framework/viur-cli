@@ -10,6 +10,7 @@ import subprocess
 import threading
 import urllib.parse
 import urllib.request
+import warnings
 
 import pytest
 from click.testing import CliRunner
@@ -65,6 +66,17 @@ def test_current_uv_does_not_warn(cli_mod, monkeypatch):
 
     assert result.exit_code == 0
     assert "WARNING" not in result.output
+
+
+def test_uv_version_check_uses_no_deprecated_api(cli_mod, monkeypatch):
+    monkeypatch.setattr(cli_mod.subprocess, "check_output", _uv_prints("uv 0.0.1\n"))
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        result = CliRunner().invoke(cli_mod.cli, ["project", "--help"])
+
+    assert result.exception is None
+    assert "Your Version: 0.0.1" in result.output
 
 
 class _FakeScriptorConfig(dict):

@@ -33,7 +33,7 @@ def cli(ctx):
         return
     sys_uv = match.group(1)
 
-    if semver.compare(sys_uv, MINIMAL_UV) < 0:
+    if semver.Version.parse(sys_uv).compare(MINIMAL_UV) < 0:
         echo_warning(
             f"Your uv Version does not match the recommended uv version. \n"
             f"This mismatch may cause Errors, please consider updating your Systems uv version \n"
