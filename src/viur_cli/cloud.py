@@ -495,7 +495,8 @@ def deploy(action, profile, name, ext, yes, skip_checks: bool, database, additio
 
         app_yaml = Path(conf["distribution_folder"]) / conf.get("appyaml", "app.yaml")
         app_yaml_tmp = app_yaml_hidden = None
-        if appyaml_substitition := conf.get("appyaml_substitition"):
+        # "appyaml_substitition" is the deprecated misspelling of the key, existing project.json files use it
+        if appyaml_substitution := conf.get("appyaml_substitution", conf.get("appyaml_substitition")):
             app_yaml_tmp = app_yaml.with_stem(f"app{time.time_ns()}.tmp")
 
             susbtitutions = {
@@ -503,8 +504,8 @@ def deploy(action, profile, name, ext, yes, skip_checks: bool, database, additio
                 "$PROJECT_VERSION": version,
                 "$CLI_PROFILE": profile,
             }
-            if isinstance(appyaml_substitition, dict):
-                susbtitutions |= appyaml_substitition
+            if isinstance(appyaml_substitution, dict):
+                susbtitutions |= appyaml_substitution
 
             new_content = app_yaml.read_text()
             for pattern, replacment in susbtitutions.items():

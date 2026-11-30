@@ -77,3 +77,37 @@ def test_default_appyaml_without_substitution_needs_no_flag(cloud, monkeypatch):
 
     assert content is None
     assert Path("deploy/app.yaml").read_text() == APP_YAML
+
+
+@pytest.mark.parametrize("key", ["appyaml_substitution", "appyaml_substitition"])
+def test_substitution_key_in_both_spellings(cloud, monkeypatch, key):
+    argv, content = _deploy(monkeypatch, cloud, **{key: {"$CUSTOM": "value"}})
+
+    assert content == "service: my-project\nversion: v1\nprofile: dev\ncustom: value\n"
+    # the original is restored and the temporary copy is gone
+    assert [path.name for path in Path("deploy").iterdir()] == ["app.yaml"]
+    assert Path("deploy/app.yaml").read_text() == APP_YAML
+
+
+@pytest.mark.parametrize("key", ["appyaml_substitution", "appyaml_substitition"])
+def test_substitution_true_replaces_builtin_patterns_only(cloud, monkeypatch, key):
+    argv, content = _deploy(monkeypatch, cloud, **{key: True})
+
+    assert content == "service: my-project\nversion: v1\nprofile: dev\ncustom: $CUSTOM\n"
+
+
+def test_correct_spelling_wins_over_misspelled_key(cloud, monkeypatch):
+    argv, content = _deploy(
+        monkeypatch,
+        cloud,
+        appyaml_substitution={"$CUSTOM": "correct"},
+        appyaml_substitition={"$CUSTOM": "misspelled"},
+    )
+
+    assert content.endswith("custom: correct\n")
+
+
+def test_correct_spelling_can_switch_substitution_off(cloud, monkeypatch):
+    argv, content = _deploy(monkeypatch, cloud, appyaml_substitution=False, appyaml_substitition=True)
+
+    assert content is None
