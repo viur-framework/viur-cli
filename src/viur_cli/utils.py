@@ -15,7 +15,9 @@ def rmdir(dir):
     Refuses (via ``echo_fatal``) to delete the working directory itself
     or anything outside of it, so a misconfigured ``project.json`` can't
     take out the project, ``$HOME`` or similar. Symlinks are resolved
-    before the comparison. Missing directories are silently ignored.
+    before the comparison. If the path itself is a symlink, only the
+    link is removed and the folder it points to stays. Missing
+    directories are silently ignored.
     """
     # Verify the dir is part of the current folder
     dir = os.path.abspath(dir)
@@ -24,6 +26,10 @@ def rmdir(dir):
         echo_fatal(f"Illegal path configuration, won't remove {dir!r}")
 
     # Remove it
+    if os.path.islink(dir):
+        os.unlink(dir)
+        return
+
     try:
         shutil.rmtree(dir)
     except FileNotFoundError:

@@ -359,3 +359,28 @@ def test_clean_all_without_builds_does_nothing(mods, project, monkeypatch):
 
     assert result.exit_code == 0, repr(result.exception)
     _assert_untouched(project)
+
+
+@pytest.mark.parametrize("link_target", ["ABSOLUTE", "vi", "../deploy/vi", "gone"])
+@pytest.mark.parametrize("path", ["deploy/alias", "deploy/alias/", "./deploy/../deploy/alias"])
+def test_rmdir_removes_symlink_but_not_its_target(mods, project, link_target, path):
+    (project / "deploy" / "vi" / "keep").write_text("keep")
+    link = project / "deploy" / "alias"
+    link.symlink_to(project / "deploy" / "vi" if link_target == "ABSOLUTE" else link_target)
+
+    mods.utils.rmdir(path)
+
+    assert not link.is_symlink()
+    assert (project / "deploy" / "vi" / "keep").is_file()
+    _assert_untouched(project)
+
+
+def test_clean_removes_symlinked_target_but_not_the_folder_behind_it(mods, project):
+    (project / "deploy" / "vi" / "keep").write_text("keep")
+    (project / "deploy" / "alias").symlink_to("vi")
+
+    mods.build._clean(_profile(), "fe", {"kind": "npm", "source": "fe", "target": "alias"})
+
+    assert not (project / "deploy" / "alias").is_symlink()
+    assert (project / "deploy" / "vi" / "keep").is_file()
+    assert not (project / "sources" / "fe" / "node_modules").exists()
