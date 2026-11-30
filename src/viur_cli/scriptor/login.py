@@ -5,6 +5,8 @@ import webbrowser
 from wsgiref.simple_server import make_server
 from ..conf import scriptor_config
 
+# The callback receives the session cookie, so it must not be reachable from other machines.
+HOST = "127.0.0.1"
 PORT = 60_000
 
 
@@ -27,7 +29,7 @@ def ensure_login(
     host: str = None,
 ) -> bool:
 
-    with make_server("", PORT, callback_app) as httpd:
+    with make_server(HOST, PORT, callback_app) as httpd:
         sa = httpd.socket.getsockname()
         print("Serving HTTP on", sa[0], "port", sa[1], "...")
 

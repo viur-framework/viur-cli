@@ -4,7 +4,12 @@ Run: uv run --with pytest pytest tests
 """
 
 import importlib
+import queue
+import socket
 import subprocess
+import threading
+import urllib.parse
+import urllib.request
 
 import pytest
 from click.testing import CliRunner
@@ -60,3 +65,78 @@ def test_current_uv_does_not_warn(cli_mod, monkeypatch):
 
     assert result.exit_code == 0
     assert "WARNING" not in result.output
+
+
+class _FakeScriptorConfig(dict):
+    saved = False
+
+    def save(self):
+        self.saved = True
+
+
+@pytest.fixture
+def login(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    mod = importlib.import_module("viur_cli.scriptor.login")
+    # scriptor_config is None outside a viur project, so replace the whole object.
+    monkeypatch.setattr(mod, "scriptor_config", _FakeScriptorConfig(cookies={}))
+    return mod
+
+
+def _free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def _start_login(login, monkeypatch):
+    """Run ``ensure_login`` in a thread; the "browser" only records the URL it is asked to open.
+
+    :return: The servers created so far, the thread's result holder and the opened URL.
+    """
+    servers, opened, result = [], queue.Queue(), {}
+    make_server = login.make_server
+
+    def spy(*args, **kwargs):
+        servers.append(make_server(*args, **kwargs))
+        return servers[-1]
+
+    monkeypatch.setattr(login, "make_server", spy)
+    monkeypatch.setattr(login.webbrowser, "open", opened.put)
+    thread = threading.Thread(
+        target=lambda: result.update(value=login.ensure_login("", host="https://viur.invalid")), daemon=True
+    )
+    thread.start()
+    result["thread"] = thread
+    # Generous: binding a wildcard address makes wsgiref resolve the host name, which can take seconds.
+    return servers, result, opened.get(timeout=30)
+
+
+def _redirect_target(url):
+    return urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["redirect_to"][0]
+
+
+def _deliver_cookie(target):
+    query = urllib.parse.urlencode({"cookie": "viur_cookie_test=abc123; Path=/; HttpOnly", "app": "test"})
+    # No proxy: the callback must be reached directly on this machine.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(f"{target}?{query}", timeout=5) as response:
+        return response.status
+
+
+def test_login_callback_listens_on_loopback_only(login, monkeypatch):
+    monkeypatch.setattr(login, "PORT", _free_port())
+
+    servers, result, url = _start_login(login, monkeypatch)
+    target = _redirect_target(url)
+
+    assert servers[0].socket.getsockname() == ("127.0.0.1", login.PORT)
+    assert target == f"http://localhost:{login.PORT}"
+
+    # `localhost` may resolve to ::1 first; the client has to fall back to 127.0.0.1.
+    assert _deliver_cookie(target) == 200
+    result["thread"].join(timeout=5)
+
+    assert result["value"] is True
+    assert login.scriptor_config["cookies"] == {"viur_cookie_test": "abc123"}
+    assert login.scriptor_config.saved
