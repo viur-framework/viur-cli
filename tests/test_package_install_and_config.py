@@ -757,3 +757,14 @@ def test_import_inside_a_project_stays_quiet(conf, tmp_path):
     result = _import_conf_in_subprocess(tmp_path)
 
     assert (result.returncode, result.stdout.strip(), result.stderr) == (0, str(tmp_path), "")
+
+
+def test_removed_install_command_points_to_current_commands(package):
+    deprecated = importlib.import_module("viur_cli.deprecated")
+
+    result = CliRunner().invoke(deprecated.install, ["admin"])
+
+    assert "viur package" not in result.output
+    for component in ("admin", "vi", "scriptor"):
+        assert f"'viur {component} install'" in result.output
+        assert "install" in package.cli.commands[component].commands
