@@ -109,28 +109,28 @@ def env(profile):
         git_version = subprocess.check_output(["git", "--version"]).decode("utf-8")
         click.echo(f"{valid_icon} {git_version}")
     else:
-        click.echo(f"{failed_icon}")
+        click.echo(f"{failed_icon} git")
 
     # python3
     if shutil.which("python3"):
         npm_version = subprocess.check_output(["python3", "-V"]).decode("utf-8")
         click.echo(f"{valid_icon} python3 > {npm_version}")
     else:
-        click.echo(f"{failed_icon}")
+        click.echo(f"{failed_icon} python3")
 
     # python
     if shutil.which("python"):
         npm_version = subprocess.check_output(["python", "-V"]).decode("utf-8")
         click.echo(f"{valid_icon} python > {npm_version}")
     else:
-        click.echo(f"{failed_icon}")
+        click.echo(f"{failed_icon} python")
 
     # python3
     if shutil.which("pyenv"):
         pyenv_version = subprocess.check_output(["pyenv", "--version"]).decode("utf-8")
         click.echo(f"{valid_icon} {pyenv_version}")
     else:
-        click.echo(f"{failed_icon}")
+        click.echo(f"{failed_icon} pyenv")
 
     # npm
     if shutil.which("npm"):

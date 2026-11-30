@@ -248,3 +248,13 @@ def test_env_finishes_without_user_info(mods, monkeypatch, error):
     assert result.exception is None, result.exception
     assert result.exit_code == 0
     assert "Not available" in result.output
+
+
+def test_env_names_every_missing_tool(mods, monkeypatch):
+    result = _fake_env(monkeypatch, mods.local, dict)
+
+    assert result.exit_code == 0, result.output
+    lines = [line.strip() for line in result.output.splitlines()]
+    for tool in ("git", "python3", "python", "pyenv", "npm", "node", "gcloud"):
+        assert f"\U0000274c {tool}" in lines
+    assert "\U0000274c" not in lines
