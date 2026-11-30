@@ -3,6 +3,7 @@ from pathlib import Path
 import subprocess
 import os
 import string
+import sys
 import time
 from datetime import datetime
 import click
@@ -431,6 +432,12 @@ def run_command(command):
         print(f"Error executing command: {e}")
 
 
+def _run_deploy(argv):
+    # A failed deploy must not look like a success to the calling shell or pipeline.
+    if returncode := subprocess.run(argv, check=False).returncode:
+        sys.exit(returncode)
+
+
 @cloud.command()
 @click.argument("action", type=click.Choice(["app", "index", "cron", "queue", "cloudfunction"]))
 @click.argument("profile", default="default")
@@ -464,6 +471,8 @@ def deploy(action, profile, name, ext, yes, skip_checks: bool, database, additio
     * ``cron`` / ``queue`` deploy the matching ``deploy/<action>.yaml``.
     * ``cloudfunction`` requires ``--name`` to point at a function entry
       defined in ``project.json`` under ``gcloud.functions``.
+
+    If gcloud fails, the command exits with gcloud's exit code.
     """
     conf = config.get_profile(profile)
 
@@ -537,7 +546,7 @@ def deploy(action, profile, name, ext, yes, skip_checks: bool, database, additio
             ]
             if yes:
                 deploy_argv.append("-q")
-            subprocess.run(deploy_argv, check=False)
+            _run_deploy(deploy_argv)
         finally:
             if app_yaml_tmp is not None:
                 app_yaml_tmp.unlink()
@@ -545,7 +554,7 @@ def deploy(action, profile, name, ext, yes, skip_checks: bool, database, additio
                 app_yaml_hidden.rename(app_yaml)
 
     elif action == "cloudfunction":
-        subprocess.run(build_deploy_command(name, conf["gcloud"]), check=False)
+        _run_deploy(build_deploy_command(name, conf["gcloud"]))
 
     else:
         if action not in ["index", "queue", "cron"]:
@@ -615,7 +624,7 @@ def deploy(action, profile, name, ext, yes, skip_checks: bool, database, additio
             ]
         if yes:
             deploy_argv.append("-q")
-        subprocess.run(deploy_argv, check=False)
+        _run_deploy(deploy_argv)
 
 
 def build_deploy_command(name, conf):
