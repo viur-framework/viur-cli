@@ -223,14 +223,6 @@ def scriptor_update(profile):
     _run_op("update", "scriptor", profile, "latest")
 
 
-def checkreturncode(output):
-    """Echo success or abort fatally based on a CompletedProcess's returncode."""
-    if output.returncode == 0:
-        echo_success("update was successful")
-    else:
-        echo_fatal("update exited with a non zero success code")
-
-
 _DOWNLOAD_TIMEOUT = 60
 """Seconds a download may stall on connecting or on a single read before it is aborted."""
 
