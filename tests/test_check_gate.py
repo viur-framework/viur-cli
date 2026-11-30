@@ -124,3 +124,32 @@ def test_deploy_app_checks_the_deployed_profile(mods, monkeypatch):
 
     assert result.exit_code == 0, result.output
     assert seen == [((), {"dev": False, "profile": "live"})]
+
+
+NO_BUILDS = {"default": {"sources_folder": "./sources", "builds": {}}}
+VULNERABLE_PIP_REPORT = {"dependencies": [{"name": "x", "version": "1", "vulns": [{"id": "PYSEC-1"}]}]}
+
+
+@pytest.mark.parametrize(
+    ("pip_audit", "passes"),
+    [
+        ((0, json.dumps({"dependencies": []})), True),
+        ((1, json.dumps(VULNERABLE_PIP_REPORT)), False),
+        (FileNotFoundError("uvx"), False),
+        ((2, ""), False),
+        ((0, "not json"), False),
+        ((1, ""), False),
+    ],
+    ids=["clean", "vulnerable", "uvx-missing", "exit-2", "broken-json", "empty-output"],
+)
+def test_pip_audit_that_cannot_run_fails_check(mods, monkeypatch, pip_audit, passes):
+    _fake_audit(monkeypatch, mods.local, NO_BUILDS, pip_audit=pip_audit)
+
+    assert mods.local.do_checks(dev=False) is passes
+
+
+def test_pip_audit_failure_fails_check_outside_a_project(mods, monkeypatch):
+    _fake_audit(monkeypatch, mods.local, NO_BUILDS, pip_audit=(2, ""))
+    monkeypatch.setattr(mods.local, "config", None)
+
+    assert mods.local.do_checks(dev=False) is False

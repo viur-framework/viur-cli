@@ -248,9 +248,9 @@ def do_checks(dev: bool = True, profile: str = "default") -> bool:
     :param profile: Profile key from ``project.json`` whose builds are
         audited.
     :return: ``True`` when no vulnerabilities were found across either scan,
-        ``False`` if at least one was reported or an npm/pnpm build could
-        not be audited (tool missing, pnpm too old, audit failed). pip-audit
-        failures are printed but do not flip the return value to ``False``.
+        ``False`` if at least one was reported or a scan could not be
+        completed (``uvx``, npm or pnpm missing, pnpm too old, audit failed
+        or printed an unreadable report).
     """
     has_vulnerabilities = False
 
@@ -263,15 +263,19 @@ def do_checks(dev: bool = True, profile: str = "default") -> bool:
                 text=True,
             )
     except FileNotFoundError:
-        echo_warning("uvx not found; skipping Python vulnerability check.")
+        # Python dependencies that cannot be audited must not pass as clean.
+        has_vulnerabilities = True
+        echo_error("uvx not found - cannot audit Python dependencies")
     else:
         # pip-audit returncode: 0 = no vulns, 1 = vulns found, anything else = real error.
         if result.returncode not in (0, 1):
+            has_vulnerabilities = True
             echo_error(f"pip-audit failed (exit {result.returncode}): {(result.stderr or result.stdout)[:500]}")
         else:
             try:
                 data = json.loads(result.stdout)
             except json.JSONDecodeError as e:
+                has_vulnerabilities = True
                 echo_error(f"Failed to parse pip-audit output: {e}")
                 echo_error(f"Raw output (truncated): {result.stdout[:500]}")
             else:
