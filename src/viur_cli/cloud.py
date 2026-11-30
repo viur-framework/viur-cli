@@ -10,7 +10,7 @@ import click
 import yaml
 from .conf import config
 from .cli import cli
-from .utils import echo_success, echo_fatal, echo_error, echo_info, replace_vars
+from .utils import echo_success, echo_fatal, echo_error, echo_info, echo_warning, replace_vars
 from .update import create_req
 
 
@@ -504,6 +504,12 @@ def deploy(action, profile, name, ext, yes, skip_checks: bool, database, additio
 
         app_yaml = Path(conf["distribution_folder"]) / conf.get("appyaml", "app.yaml")
         app_yaml_tmp = app_yaml_hidden = None
+        # A deploy with substitution hides app.yaml while gcloud runs; killed hard, it cannot put the file back.
+        app_yaml_leftover = app_yaml.with_stem(f".{app_yaml.stem}")
+        if app_yaml.name == "app.yaml" and app_yaml_leftover.exists() and not app_yaml.exists():
+            echo_warning(f"Restoring {app_yaml} from {app_yaml_leftover}, left behind by an interrupted deploy")
+            app_yaml_leftover.rename(app_yaml)
+
         try:
             # "appyaml_substitition" is the deprecated misspelling of the key, existing project.json files use it
             if appyaml_substitution := conf.get("appyaml_substitution", conf.get("appyaml_substitition")):
@@ -532,7 +538,12 @@ def deploy(action, profile, name, ext, yes, skip_checks: bool, database, additio
                 # thefore we make it "hidden" for the gcloud CLI if there is "app.yaml" is not
                 # named differently
                 if app_yaml.name == "app.yaml":
-                    app_yaml_hidden = app_yaml.rename(app_yaml.with_stem(f".{app_yaml.stem}"))
+                    if app_yaml_leftover.exists():
+                        echo_fatal(
+                            f"{app_yaml_leftover} already exists and would be overwritten. "
+                            f"Compare it with {app_yaml}, then remove it."
+                        )
+                    app_yaml_hidden = app_yaml.rename(app_yaml_leftover)
 
             elif app_yaml.name != "app.yaml":
                 # No substitution is used, but an different app.yaml name

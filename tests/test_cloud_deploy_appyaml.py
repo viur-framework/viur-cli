@@ -238,3 +238,41 @@ def test_failing_appyaml_rename_leaves_nothing_behind(cloud, monkeypatch):
 
     assert seen == []
     _assert_untouched()
+
+
+@pytest.mark.parametrize("profile_keys", [{"appyaml_substitution": True}, {}])
+def test_appyaml_hidden_by_a_killed_deploy_is_restored(cloud, monkeypatch, capsys, profile_keys):
+    deploy, seen = _prepare(monkeypatch, cloud, **profile_keys)
+    Path("deploy/app.yaml").rename("deploy/.app.yaml")
+
+    deploy()
+
+    assert "deploy/.app.yaml" in capsys.readouterr().out
+    assert len(seen) == 1
+    _assert_untouched()
+
+
+def test_stale_hidden_appyaml_is_not_overwritten(cloud, monkeypatch, capsys):
+    deploy, seen = _prepare(monkeypatch, cloud, appyaml_substitution=True)
+    Path("deploy/.app.yaml").write_text("stale")
+
+    with pytest.raises(SystemExit) as exit_info:
+        deploy()
+
+    assert exit_info.value.code == 1
+    assert "deploy/.app.yaml" in capsys.readouterr().out
+    assert seen == []
+    assert sorted(path.name for path in Path("deploy").iterdir()) == [".app.yaml", "app.yaml"]
+    assert Path("deploy/.app.yaml").read_text() == "stale"
+    assert Path("deploy/app.yaml").read_text() == APP_YAML
+
+
+def test_hidden_appyaml_is_left_alone_for_a_custom_appyaml(cloud, monkeypatch):
+    deploy, seen = _prepare(monkeypatch, cloud, appyaml="app-dev.yaml")
+    Path("deploy/.app.yaml").write_text("other")
+
+    deploy()
+
+    assert len(seen) == 1
+    assert sorted(path.name for path in Path("deploy").iterdir()) == [".app.yaml", "app-dev.yaml"]
+    assert Path("deploy/.app.yaml").read_text() == "other"
