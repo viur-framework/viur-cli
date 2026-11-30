@@ -68,7 +68,7 @@ class FakeConfig(dict):
         self.saves += 1
 
     def get_profile(self, profile):
-        return self["default"]
+        return self["default"].copy() | self.get(profile, {})
 
 
 def _use_config(monkeypatch, package, builds=None):
@@ -234,7 +234,9 @@ def _fake_download(monkeypatch, payload):
 
 def test_install_scriptor_labels_every_step(package, monkeypatch, capsys):
     _use_config(monkeypatch, package)
-    monkeypatch.setattr(package, "get_version_info", lambda software, version: ("v1.2.3", "https://example.invalid/"))
+    monkeypatch.setattr(
+        package, "get_version_info", lambda software, version, profile: ("v1.2.3", "https://example.invalid/")
+    )
     _fake_download(monkeypatch, _zip_bytes("deploy/scriptor/index.html"))
     labels = _record_steps(monkeypatch, package)
 
@@ -249,7 +251,7 @@ def installer(package, monkeypatch, tmp_path):
     """Run one of the installers inside a project whose temp folder is ``tmp_path / "tmp"``."""
     _use_config(monkeypatch, package)
     monkeypatch.setattr(
-        package, "get_version_info", lambda software, version: ("v1.2.3", f"https://x.invalid/{software}")
+        package, "get_version_info", lambda software, version, profile: ("v1.2.3", f"https://x.invalid/{software}")
     )
     (tmp_path / "tmp").mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
@@ -448,7 +450,9 @@ def _install_scriptor_into(package, monkeypatch, tmp_path, distribution_folder, 
     """Install a scriptor archive holding ``members`` into a project using ``distribution_folder``."""
     config = _use_config(monkeypatch, package)
     config["default"]["distribution_folder"] = distribution_folder
-    monkeypatch.setattr(package, "get_version_info", lambda software, version: ("v1.2.3", "https://x.invalid/"))
+    monkeypatch.setattr(
+        package, "get_version_info", lambda software, version, profile: ("v1.2.3", "https://x.invalid/")
+    )
     _fake_download(monkeypatch, _zip_bytes(*members))
     package._install_scriptor("latest", target="scriptor", profile="default")
 
@@ -613,3 +617,46 @@ def test_install_stops_before_download_on_failed_lookup(package, monkeypatch, tm
     assert downloads == []
     assert "Installed admin" not in capsys.readouterr().out
     assert _files_below(tmp_path) == ["deploy/admin/old.js"]
+
+
+ADMIN_BUILD = {"kind": "exec", "command": "viur admin install", "version": "4.0.0"}
+
+
+@pytest.mark.parametrize(
+    ("staging", "recorded_in"),
+    [
+        # a profile's own builds replace the default ones, so that is where the version has to go
+        ({"builds": {"admin": dict(ADMIN_BUILD)}}, "staging"),
+        ({"builds": {"fe": {"kind": "npm", "source": "fe", "command": "build"}}}, "staging"),
+        # without own builds the profile uses the default ones
+        ({"application_name": "staging-app"}, "default"),
+    ],
+)
+def test_install_records_version_in_the_profile_that_builds_it(package, monkeypatch, tmp_path, staging, recorded_in):
+    config = _use_config(monkeypatch, package, {"admin": dict(ADMIN_BUILD)})
+    config["staging"] = staging
+    _fake_release(monkeypatch, package, "v4.0.8")
+    _fake_download(monkeypatch, _zip_bytes("index.html"))
+
+    package._install_admin("4.0.8", target="admin", profile="staging")
+
+    other = "default" if recorded_in == "staging" else "staging"
+    assert config[recorded_in]["builds"]["admin"]["version"] == "4.0.8"
+    assert config.get_profile("staging")["builds"]["admin"]["version"] == "4.0.8"
+    assert config[other].get("builds", {}).get("admin", ADMIN_BUILD) == ADMIN_BUILD
+    assert config.saves == 1
+
+
+@pytest.mark.parametrize(
+    ("version", "command"),
+    [("latest", "viur scriptor install latest staging"), ("4.0.8", "viur scriptor install 4.0.8 staging")],
+)
+def test_get_version_info_writes_profile_into_new_profile_command(package, monkeypatch, version, command):
+    config = _use_config(monkeypatch, package)
+    config["staging"] = {"builds": {}}
+    _fake_release(monkeypatch, package, "v4.0.8")
+
+    package.get_version_info("scriptor", version, "staging")
+
+    assert config["staging"]["builds"]["scriptor"] == {"kind": "exec", "command": command, "version": "4.0.8"}
+    assert config["default"]["builds"] == {}

@@ -20,14 +20,15 @@ _API_TIMEOUT = 10
 """Seconds the GitHub API may take to connect or to send data before the lookup is given up."""
 
 
-def get_version_info(software: str, version: str) -> tuple[str, str]:
+def get_version_info(software: str, version: str, profile: str = "default") -> tuple[str, str]:
     """Resolve a version label into a concrete `(version, download_url)` tuple.
 
     Calls the GitHub Releases API to validate that the requested tag
     exists and to translate ``"latest"`` into the corresponding semver.
     On success, also writes the resolved version into ``project.json``
-    under ``default.builds[<software>]`` so subsequent installs are
-    reproducible. Aborts via ``echo_fatal``, without touching
+    under ``builds[<software>]`` so subsequent installs are reproducible:
+    into the profile's own ``builds`` if it defines any (they replace the
+    default ones), into ``default.builds`` otherwise. Aborts via ``echo_fatal``, without touching
     ``project.json``, when GitHub cannot be reached, answers with an
     error (unknown release, rate limit) or describes a release that
     lacks the archive to download.
@@ -37,6 +38,7 @@ def get_version_info(software: str, version: str) -> tuple[str, str]:
             ``scriptor``).
         version: A semver string (with or without a leading ``v``) or
             the literal ``"latest"``.
+        profile: Profile from ``project.json`` the installation is for.
 
     Returns:
         Tuple ``(real_version, download_url)``; ``real_version`` is the
@@ -77,14 +79,21 @@ def get_version_info(software: str, version: str) -> tuple[str, str]:
         echo_fatal(f"Release {real_version} of {repo} does not provide {download_name}")
 
     # It's a validated and real existing version, so save it the project.json if necessary!
-    if software not in config["default"]["builds"]:
-        config["default"]["builds"][software] = {
+    section = profile if "builds" in config[profile] else "default"
+    builds = config[section]["builds"]
+
+    if software not in builds:
+        arguments = [] if version == "latest" else [version_str]
+        if section != "default":
+            # the profile follows the version on the command line, so both have to be spelled out
+            arguments = [version_str if version != "latest" else "latest", profile]
+        builds[software] = {
             "kind": "exec",
-            "command": f"viur {software} install {version_str if version != 'latest' else ''}".strip(),
+            "command": " ".join([f"viur {software} install", *arguments]),
         }
 
-    if config["default"]["builds"][software].get("version") != version_str:
-        config["default"]["builds"][software]["version"] = version_str
+    if builds[software].get("version") != version_str:
+        builds[software]["version"] = version_str
         config.save()
 
     download_url = f"https://github.com/{repo}/releases/download/{real_version}/{download_name}"
@@ -303,7 +312,7 @@ def _install_scriptor(version, target, profile):
     conf = config.get_profile(profile)
     dist_folder = conf["distribution_folder"]
 
-    real_version, download_url = get_version_info("scriptor", version)
+    real_version, download_url = get_version_info("scriptor", version, profile)
 
     scriptor_path = Path(dist_folder, target)
 
@@ -353,7 +362,7 @@ def _install_admin(version: str, target: str, profile: str = "default"):
     conf = config.get_profile(profile)
     dist_folder = conf["distribution_folder"]
 
-    real_version, download_url = get_version_info("admin", version)
+    real_version, download_url = get_version_info("admin", version, profile)
 
     admin_path = Path(dist_folder, target)
 
@@ -404,7 +413,7 @@ def _install_vi(version, target, profile):
     conf = config.get_profile(profile)
     dist_folder = conf["distribution_folder"]
 
-    real_version, download_url = get_version_info("vi", version)
+    real_version, download_url = get_version_info("vi", version, profile)
 
     vi_path = Path(dist_folder, target)
 
