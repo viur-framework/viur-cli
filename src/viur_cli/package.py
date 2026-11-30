@@ -6,7 +6,7 @@ import zipfile
 import click
 import requests
 from .conf import config
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from .cli import cli
 from .utils import echo_success, echo_fatal, echo_error, echo_info
 
@@ -243,13 +243,47 @@ def _download(url: str, destination: Path) -> None:
         echo_fatal(f"Unable to download {url}: {e}")
 
 
+_SCRIPTOR_ARCHIVE_ROOT = "deploy/"
+"""Folder inside the scriptor release archive whose content belongs into the distribution folder."""
+
+
+def _scriptor_members(names: list[str]) -> list[str]:
+    """Select the members of a scriptor release archive that get installed.
+
+    Only members below :data:`_SCRIPTOR_ARCHIVE_ROOT` are part of the
+    installation; anything else in the archive is skipped. Aborts via
+    ``echo_fatal`` when a member name is absolute or contains ``..``
+    (on POSIX or Windows rules), or when the archive ships nothing below
+    that folder.
+
+    :param names: Member names as listed by the archive.
+    :return: The member names to extract.
+    """
+    for name in names:
+        for path in (PurePosixPath(name), PureWindowsPath(name)):
+            if path.anchor or ".." in path.parts:
+                echo_fatal(f"Refusing the scriptor archive: member {name!r} points outside the installation")
+
+    members = [name for name in names if name.startswith(_SCRIPTOR_ARCHIVE_ROOT)]
+    if not members:
+        echo_fatal(f"Unexpected scriptor archive: it ships nothing below {_SCRIPTOR_ARCHIVE_ROOT!r}")
+    return members
+
+
 def _install_scriptor(version, target, profile):
     """Download the Scriptor frontend bundle and extract it into the deploy folder.
+
+    The release archive brings its own tree (``scriptor/``,
+    ``static/scriptor/``, ``static/font/``, ``favicon.ico``), which is
+    laid over ``conf['distribution_folder']``; existing files of the
+    same name are replaced.
 
     Args:
         version: Semver string or ``"latest"``.
         target: Subfolder name under ``conf['distribution_folder']``
-            (typically ``"scriptor"``).
+            (typically ``"scriptor"``) that is removed before the new
+            files are copied. The archive itself always installs into
+            ``scriptor``.
         profile: Profile from ``project.json`` used to resolve
             ``distribution_folder``.
     """
@@ -283,13 +317,11 @@ def _install_scriptor(version, target, profile):
                     _download(download_url, tmp_zip_file)
                 case 2:
                     with zipfile.ZipFile(tmp_zip_file) as zip_f:
-                        zip_f.extractall(staging)
+                        zip_f.extractall(staging, members=_scriptor_members(zip_f.namelist()))
                 case 3:
                     if os.path.exists(scriptor_path):
                         shutil.rmtree(scriptor_path)
-                    # The release archive carries its own `deploy/` tree (scriptor/, static/scriptor/,
-                    # static/font/, favicon.ico), so it is laid over the project root.
-                    shutil.copytree(staging, ".", dirs_exist_ok=True)
+                    shutil.copytree(staging / _SCRIPTOR_ARCHIVE_ROOT, dist_folder, dirs_exist_ok=True)
                 case 4:
                     bar.label = "updated successful"
 

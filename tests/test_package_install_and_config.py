@@ -438,3 +438,71 @@ def test_install_keeps_old_installation_when_archive_is_bad(installer, monkeypat
         os.path.join("deploy", "old", "old.js")
     ]
     assert _leftovers(tmp_path) == []
+
+
+def _install_scriptor_into(package, monkeypatch, tmp_path, distribution_folder, *members):
+    """Install a scriptor archive holding ``members`` into a project using ``distribution_folder``."""
+    config = _use_config(monkeypatch, package)
+    config["default"]["distribution_folder"] = distribution_folder
+    monkeypatch.setattr(package, "get_version_info", lambda software, version: ("v1.2.3", "https://x.invalid/"))
+    _fake_download(monkeypatch, _zip_bytes(*members))
+    package._install_scriptor("latest", target="scriptor", profile="default")
+
+
+def _files_below(folder):
+    return sorted(path.relative_to(folder).as_posix() for path in folder.rglob("*") if path.is_file())
+
+
+def test_install_scriptor_honours_distribution_folder(package, monkeypatch, tmp_path):
+    project = tmp_path / "project"
+    (project / "dist" / "scriptor").mkdir(parents=True)
+    (project / "dist" / "scriptor" / "index-old.js").touch()
+    (project / "dist" / "favicon.ico").write_text("old")
+    monkeypatch.chdir(project)
+
+    _install_scriptor_into(
+        package,
+        monkeypatch,
+        tmp_path,
+        "./dist",
+        "deploy/favicon.ico",
+        "deploy/scriptor/index.html",
+        "deploy/static/scriptor/icon.svg",
+        "deploy/static/font/font.ttf",
+        "README.md",
+        "docs/usage.md",
+    )
+
+    # members outside the archive's deploy/ tree are not installed anywhere
+    assert _files_below(project) == [
+        "dist/favicon.ico",
+        "dist/scriptor/index.html",
+        "dist/static/font/font.ttf",
+        "dist/static/scriptor/icon.svg",
+    ]
+    assert (project / "dist" / "favicon.ico").read_text() == "x"
+
+
+@pytest.mark.parametrize(
+    "members",
+    [
+        ("deploy/scriptor/index.html", "../evil.txt"),
+        ("deploy/scriptor/index.html", "/evil.txt"),
+        ("deploy/scriptor/index.html", "deploy/../../evil.txt"),
+        ("deploy/scriptor/index.html", "C:\\evil.txt"),
+        ("deploy/scriptor/index.html", "deploy\\..\\..\\evil.txt"),
+        ("README.md",),
+        ("deployment/scriptor/index.html",),
+    ],
+)
+def test_install_scriptor_rejects_unexpected_archive(package, monkeypatch, tmp_path, capsys, members):
+    project = tmp_path / "project"
+    (project / "deploy" / "scriptor").mkdir(parents=True)
+    (project / "deploy" / "scriptor" / "index-old.js").touch()
+    monkeypatch.chdir(project)
+
+    with pytest.raises(SystemExit):
+        _install_scriptor_into(package, monkeypatch, tmp_path, "deploy", *members)
+
+    assert "scriptor archive" in capsys.readouterr().out
+    assert _files_below(tmp_path) == ["project/deploy/scriptor/index-old.js"]
