@@ -128,7 +128,7 @@ Every command that reads the configuration takes a profile as its last
 positional argument and defaults to `default`.
 
 `viur package <install|update> <admin|vi|scriptor|all>` still works but prints a
-deprecation warning and is removed in v3.2. `viur admin install` and its
+deprecation warning and is removed in v4.0. `viur admin install` and its
 siblings replace it.
 
 ## The project.json

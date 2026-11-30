@@ -8,7 +8,7 @@ v3 ist ein **uv-only Release** mit Säuberung von Junior-Code-Mustern und kritis
 |---|---|
 | `project.json` | nichts zu tun, gleiches Format |
 | Pipfile / pipenv | einmalig auf uv migrieren (siehe unten) |
-| `viur package install <X>` | weiter funktional, aber **deprecated bis v3.2** — auf `viur <X> install` umstellen |
+| `viur package install <X>` | weiter funktional, aber **deprecated, Entfernung in v4.0** — auf `viur <X> install` umstellen |
 | Sonstige Befehle (`viur run/build/cloud/env/check`) | unverändert |
 
 ## Voraussetzung — uv installieren
@@ -38,7 +38,7 @@ uv add --dev viur-cli
 
 ## Befehlsumstellung
 
-Die alten `viur package install <kind>` / `viur package update <kind>` Aufrufe bleiben in v3 funktional, drucken aber eine Deprecation-Warnung auf stderr. **In v3.2 werden sie entfernt.**
+Die alten `viur package install <kind>` / `viur package update <kind>` Aufrufe bleiben in v3 funktional, drucken aber eine Deprecation-Warnung auf stderr. **In v4.0 werden sie entfernt.**
 
 | Alt | Neu |
 |---|---|
