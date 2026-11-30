@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import contextvars
+import secrets
 import urllib.parse
 import webbrowser
 from wsgiref.simple_server import WSGIRequestHandler, make_server
@@ -12,6 +13,11 @@ PORT = 60_000
 
 
 def callback_app(environ: dict, start_response):
+    # Only the redirect of this login attempt knows the path; any other sender could plant a foreign session.
+    expected_path = f"/{callback_app.nonce.get()}"
+    if not secrets.compare_digest(environ.get("PATH_INFO", "").encode(), expected_path.encode()):
+        start_response("404 Not Found", [("Content-Type", "text/plain; charset=utf-8")])
+        return [b"Not found."]
     qs = urllib.parse.parse_qs(environ["QUERY_STRING"])
     if "cookie" not in qs or "app" not in qs:
         start_response("400 Bad Request", [("Content-Type", "text/plain; charset=utf-8")])
@@ -24,6 +30,7 @@ def callback_app(environ: dict, start_response):
 
 callback_app.cookie = contextvars.ContextVar("Cookie")
 callback_app.app = contextvars.ContextVar("App")
+callback_app.nonce = contextvars.ContextVar("Nonce")
 
 
 class QuietRequestHandler(WSGIRequestHandler):
@@ -46,7 +53,9 @@ def ensure_login(
     """Log in through the browser and store the session cookie in the scriptor config.
 
     Starts a local callback server, sends the browser to ``get_cookie_for_app`` of the
-    ViUR instance and waits for the redirect that carries the cookie.
+    ViUR instance and waits for the redirect that carries the cookie. The redirect target
+    contains a random path that is valid for this call only; requests to any other path
+    are rejected.
 
     When port ``PORT`` is taken, a free port chosen by the system is used instead. That
     only works while ``conf.user.redirect_whitelist`` of the ViUR instance accepts any
@@ -78,7 +87,9 @@ def ensure_login(
 
         if host is None:
             host = f"https://{app}.appspot.com"
-        url = f"{host}/vi/user/get_cookie_for_app?redirect_to=http://localhost:{httpd.server_port}"
+        nonce = secrets.token_urlsafe(32)
+        callback_app.nonce.set(nonce)
+        url = f"{host}/vi/user/get_cookie_for_app?redirect_to=http://localhost:{httpd.server_port}/{nonce}"
         if open_browser:
             webbrowser.open(url)
         else:

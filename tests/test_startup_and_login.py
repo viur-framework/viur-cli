@@ -129,9 +129,14 @@ def _redirect_target(url):
     return urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["redirect_to"][0]
 
 
+def _origin(target):
+    return target.rsplit("/", 1)[0]
+
+
 def _deliver_cookie(target, cookie="viur_cookie_test=abc123; Path=/; HttpOnly"):
     query = urllib.parse.urlencode({"cookie": cookie, "app": "test"})
-    return _get(f"{target}?{query}")
+    # viur-core appends its parameters as "?&cookie=...&app=..." to a redirect_to without a query.
+    return _get(f"{target}?&{query}")
 
 
 def _get(url):
@@ -151,7 +156,7 @@ def test_login_callback_listens_on_loopback_only(login, monkeypatch):
     target = _redirect_target(url)
 
     assert servers[0].socket.getsockname() == ("127.0.0.1", login.PORT)
-    assert target == f"http://localhost:{login.PORT}"
+    assert _origin(target) == f"http://localhost:{login.PORT}"
 
     # `localhost` may resolve to ::1 first; the client has to fall back to 127.0.0.1.
     assert _deliver_cookie(target) == 200
@@ -179,7 +184,7 @@ def test_login_uses_another_port_when_the_default_is_occupied(login, monkeypatch
 
     assert port != occupied_port
     assert servers[0].socket.getsockname() == ("127.0.0.1", port)
-    assert target == f"http://localhost:{port}"
+    assert _origin(target) == f"http://localhost:{port}"
 
     assert _deliver_cookie(target) == 200
     result["thread"].join(timeout=5)
@@ -251,9 +256,9 @@ def test_login_ignores_requests_that_are_not_the_callback(login, monkeypatch):
     servers, result, url = _start_login(login, monkeypatch)
     target = _redirect_target(url)
 
-    assert _get(f"{target}/favicon.ico") == 400
-    assert _get(f"{target}/?app=test") == 400
-    assert _get(f"{target}/?cookie=&app=test") == 400
+    assert _get(f"{_origin(target)}/favicon.ico") == 404
+    assert _get(f"{target}?app=test") == 400
+    assert _get(f"{target}?cookie=&app=test") == 400
     assert result["thread"].is_alive()
 
     assert _deliver_cookie(target) == 200
@@ -277,3 +282,39 @@ def test_login_can_be_interrupted(login, monkeypatch):
 
     with pytest.raises(KeyboardInterrupt):
         login.ensure_login("", host="https://viur.invalid")
+
+
+def test_login_accepts_the_cookie_only_with_its_own_nonce(login, monkeypatch):
+    monkeypatch.setattr(login, "PORT", _free_port())
+
+    servers, result, url = _start_login(login, monkeypatch)
+    target = _redirect_target(url)
+    origin, nonce = target.rsplit("/", 1)
+
+    assert origin == f"http://localhost:{login.PORT}"
+    assert len(nonce) >= 32
+    foreign = "viur_cookie_test=foreign; Path=/"
+    assert _deliver_cookie(origin, foreign) == 404
+    assert _deliver_cookie(f"{origin}/", foreign) == 404
+    assert _deliver_cookie(f"{origin}/{nonce[:-1]}", foreign) == 404
+    assert _deliver_cookie(f"{origin}/{nonce}/x", foreign) == 404
+    assert _deliver_cookie(f"{origin}/%C3%A4", foreign) == 404
+    assert result["thread"].is_alive()
+
+    assert _deliver_cookie(target) == 200
+    result["thread"].join(timeout=5)
+
+    assert result.get("value") is True
+    assert login.scriptor_config["cookies"] == {"viur_cookie_test": "abc123"}
+
+
+def test_login_uses_a_new_nonce_for_every_attempt(login, monkeypatch):
+    targets = []
+    for _ in range(2):
+        monkeypatch.setattr(login, "PORT", _free_port())
+        servers, result, url = _start_login(login, monkeypatch)
+        targets.append(_redirect_target(url))
+        assert _deliver_cookie(targets[-1]) == 200
+        result["thread"].join(timeout=5)
+
+    assert targets[0].rsplit("/", 1)[1] != targets[1].rsplit("/", 1)[1]
