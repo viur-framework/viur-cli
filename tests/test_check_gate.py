@@ -153,3 +153,20 @@ def test_pip_audit_failure_fails_check_outside_a_project(mods, monkeypatch):
     monkeypatch.setattr(mods.local, "config", None)
 
     assert mods.local.do_checks(dev=False) is False
+
+
+def test_env_lists_builds_without_version(mods, monkeypatch):
+    builds = {
+        "admin": {"kind": "exec", "command": "viur admin install", "version": "4.1.0"},
+        "web": {"kind": "pnpm", "source": "web"},
+    }
+    monkeypatch.setattr(mods.local, "config", FakeConfig({"default": {"builds": builds}}))
+    monkeypatch.setattr(mods.local.shutil, "which", lambda tool: None)
+    monkeypatch.setattr(mods.local, "get_user_info", dict)
+
+    result = CliRunner().invoke(mods.local.env, [])
+
+    assert result.exit_code == 0, result.output
+    assert "Error while collecting viur info" not in result.output
+    assert "admin: 4.1.0" in result.output
+    assert "web: -" in result.output

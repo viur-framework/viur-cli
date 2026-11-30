@@ -80,9 +80,8 @@ def env(profile):
     click.echo("Project Info:\n--------------------------------")
     try:
         click.echo(f"format: {config['format']}")
-        for entry in conf["builds"]:
-            if entry in conf["builds"]:
-                click.echo(f"\n {entry}: {conf['builds'][entry]['version']} ")
+        for entry, build in conf["builds"].items():
+            click.echo(f"\n {entry}: {build.get('version', '-')} ")
 
     except Exception as e:
         echo_error("Error while collecting viur info")
