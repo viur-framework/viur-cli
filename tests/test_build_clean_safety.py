@@ -329,3 +329,33 @@ def test_clean_accepts_regular_folders(mods, project, distribution_folder, sourc
     assert (project / "deploy").is_dir()
     assert (project / "sources" / "fe").is_dir()
     assert (project / "project.json").is_file()
+
+
+def _invoke(mods, monkeypatch, command, args, profile):
+    """Run a ``viur build`` subcommand against a fake config holding ``profile`` as every profile."""
+    from click.testing import CliRunner
+
+    # config is None outside a viur project, so replace the whole object.
+    monkeypatch.setattr(mods.build, "config", types.SimpleNamespace(get_profile=lambda name: profile))
+    return CliRunner().invoke(command, args)
+
+
+NO_BUILDS = {"sources_folder": "./sources", "distribution_folder": "./deploy"}
+
+
+@pytest.mark.parametrize("profile", [NO_BUILDS, {**NO_BUILDS, "builds": {}}, _profile({"vi": {"kind": "exec"}})])
+@pytest.mark.parametrize("command", ["app", "clean"])
+def test_unknown_build_ends_with_not_found_error(mods, project, monkeypatch, command, profile):
+    result = _invoke(mods, monkeypatch, getattr(mods.build, command), ["nope"], profile)
+
+    assert isinstance(result.exception, SystemExit), repr(result.exception)
+    assert result.exit_code == 1
+    assert "'nope' must be one of these options" in result.output
+    _assert_untouched(project)
+
+
+def test_clean_all_without_builds_does_nothing(mods, project, monkeypatch):
+    result = _invoke(mods, monkeypatch, mods.build.clean, [], NO_BUILDS)
+
+    assert result.exit_code == 0, repr(result.exception)
+    _assert_untouched(project)

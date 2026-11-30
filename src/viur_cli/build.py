@@ -136,8 +136,9 @@ def app(appname, profile, additional_args):
 
     conf = config.get_profile(profile)
 
-    if not (build_cfg := conf.get("builds").get(appname)):
-        utils.echo_fatal(f"""{appname=} must be one of these options: {", ".join(conf["builds"].keys())}""")
+    builds = conf.get("builds", {})
+    if not (build_cfg := builds.get(appname)):
+        utils.echo_fatal(f"""{appname=} must be one of these options: {", ".join(builds.keys())}""")
 
     utils.echo_info("building started...")
     _build(conf, appname, build_cfg, additional_args)
@@ -155,7 +156,7 @@ def clean(target, profile):
     builds = conf.get("builds", {})
     if target:
         if not (build_cfg := builds.get(target)):
-            utils.echo_fatal(f"""{target=} must be one of these options: {", ".join(conf["builds"].keys())}""")
+            utils.echo_fatal(f"""{target=} must be one of these options: {", ".join(builds.keys())}""")
 
         builds = {target: build_cfg}
 
