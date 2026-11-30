@@ -236,7 +236,7 @@ def test_install_scriptor_labels_every_step(package, monkeypatch, capsys):
 
     package._install_scriptor("latest", target="scriptor", profile="default")
 
-    assert labels == ["downloading scriptor...", "clearing scriptor...", "extracting scriptor...", "success!"]
+    assert labels == ["downloading scriptor...", "extracting scriptor...", "clearing scriptor...", "success!"]
     assert "Installed scriptor v1.2.3" in capsys.readouterr().out
 
 
@@ -415,3 +415,26 @@ def test_import_outside_a_project_keeps_the_working_directory(conf, tmp_path):
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == str(nested)
     assert [path for path in tmp_path.rglob("*") if path.is_file()] == []
+
+
+def _zip_with_damaged_member():
+    """A readable archive whose second member fails its CRC check during extraction."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as archive:
+        archive.writestr("deploy/scriptor/index.html", "x")
+        archive.writestr("deploy/scriptor/damaged.js", "PAYLOAD-PAYLOAD")
+    return buffer.getvalue().replace(b"PAYLOAD-PAYLOAD", b"PAYLOAD-DAMAGED", 1)
+
+
+@pytest.mark.parametrize("software", ["admin", "vi", "scriptor"])
+@pytest.mark.parametrize("payload", [b"not a zip archive", _zip_with_damaged_member()], ids=["no-zip", "bad-crc"])
+def test_install_keeps_old_installation_when_archive_is_bad(installer, monkeypatch, tmp_path, software, payload):
+    _fake_download(monkeypatch, payload)
+
+    with pytest.raises(zipfile.BadZipFile):
+        installer(software)
+
+    assert [str(path.relative_to(tmp_path)) for path in (tmp_path / "deploy").rglob("*") if path.is_file()] == [
+        os.path.join("deploy", "old", "old.js")
+    ]
+    assert _leftovers(tmp_path) == []

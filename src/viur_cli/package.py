@@ -264,9 +264,9 @@ def _install_scriptor(version, target, profile):
         if step == 1:
             return "downloading scriptor..."
         elif step == 2:
-            return "clearing scriptor..."
-        elif step == 3:
             return "extracting scriptor..."
+        elif step == 3:
+            return "clearing scriptor..."
         elif step == 4:
             return "success!"
 
@@ -275,18 +275,21 @@ def _install_scriptor(version, target, profile):
         click.progressbar([1, 2, 3, 4], label="updating scriptor...", item_show_func=step_label) as bar,
     ):
         tmp_zip_file = Path(tmp_dir, "scriptor.zip")
+        # Unpacked aside first, so a broken archive leaves the existing installation alone.
+        staging = Path(tmp_dir, "extracted")
         for element in bar:
             match element:
                 case 1:
                     _download(download_url, tmp_zip_file)
                 case 2:
+                    with zipfile.ZipFile(tmp_zip_file) as zip_f:
+                        zip_f.extractall(staging)
+                case 3:
                     if os.path.exists(scriptor_path):
                         shutil.rmtree(scriptor_path)
-                case 3:
                     # The release archive carries its own `deploy/` tree (scriptor/, static/scriptor/,
-                    # static/font/, favicon.ico), so it is unpacked over the project root.
-                    with zipfile.ZipFile(tmp_zip_file) as zip_f:
-                        zip_f.extractall()
+                    # static/font/, favicon.ico), so it is laid over the project root.
+                    shutil.copytree(staging, ".", dirs_exist_ok=True)
                 case 4:
                     bar.label = "updated successful"
 
@@ -313,9 +316,9 @@ def _install_admin(version: str, target: str, profile: str = "default"):
         if step == 1:
             return "downloading admin..."
         elif step == 2:
-            return "remove old admin..."
-        elif step == 3:
             return "extracting new admin..."
+        elif step == 3:
+            return "remove old admin..."
         elif step == 4:
             return "success!"
 
@@ -324,15 +327,19 @@ def _install_admin(version: str, target: str, profile: str = "default"):
         click.progressbar([1, 2, 3, 4], label="updating admin...", item_show_func=step_label) as bar,
     ):
         tmp_zip_file = Path(tmp_dir, "vi-admin.zip")
+        # Unpacked aside first, so a broken archive leaves the existing installation alone.
+        staging = Path(tmp_dir, "extracted")
         for element in bar:
             if element == 1:
                 _download(download_url, tmp_zip_file)
             elif element == 2:
+                with zipfile.ZipFile(tmp_zip_file) as zip_f:
+                    zip_f.extractall(staging)
+            elif element == 3:
                 if os.path.exists(admin_path):
                     shutil.rmtree(admin_path)
-            elif element == 3:
-                with zipfile.ZipFile(tmp_zip_file) as zip_f:
-                    zip_f.extractall(admin_path)
+                admin_path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(staging, admin_path)
             elif element == 4:
                 bar.label = "updated successful"
 
@@ -360,9 +367,9 @@ def _install_vi(version, target, profile):
         if step == 1:
             return f"downloading {version} vi..."
         elif step == 2:
-            return "remove old vi..."
-        elif step == 3:
             return "extracting new vi..."
+        elif step == 3:
+            return "remove old vi..."
         elif step == 4:
             return "success!"
 
@@ -371,15 +378,19 @@ def _install_vi(version, target, profile):
         click.progressbar([1, 2, 3, 4], label="updating vi...", item_show_func=step_label) as bar,
     ):
         tmp_zip_file = Path(tmp_dir, "vi.zip")
+        # Unpacked aside first, so a broken archive leaves the existing installation alone.
+        staging = Path(tmp_dir, "extracted")
         for element in bar:
             if element == 1:
                 _download(download_url, tmp_zip_file)
             elif element == 2:
+                with zipfile.ZipFile(tmp_zip_file) as zip_f:
+                    zip_f.extractall(staging)
+            elif element == 3:
                 if os.path.exists(vi_path):
                     shutil.rmtree(vi_path)
-            elif element == 3:
-                with zipfile.ZipFile(tmp_zip_file) as zip_f:
-                    zip_f.extractall(vi_path)
+                vi_path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(staging, vi_path)
             elif element == 4:
                 bar.label = "updated successful"
 
