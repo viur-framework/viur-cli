@@ -7,6 +7,7 @@ import importlib
 import io
 import json
 import os
+import pathlib
 import subprocess
 import sys
 import tempfile
@@ -353,3 +354,64 @@ def test_migrate_rejects_unknown_format_in_optimized_mode(conf, tmp_path):
     assert result.returncode != 0
     assert "Invalid format version '9.9.9'" in result.stderr
     assert _read_project() == before
+
+
+def _probe(conf):
+    class Probe(conf.Config):
+        FILENAME = "no-such-config.json"
+
+    return Probe
+
+
+@pytest.mark.parametrize(
+    ("start", "root"),
+    [("C:\\Users\\dev\\project", "C:\\"), ("\\\\server\\share\\dev\\project", "\\\\server\\share\\")],
+)
+def test_config_search_stops_at_a_windows_root(conf, monkeypatch, start, root):
+    # No Windows at hand: the walk is replayed on Windows path semantics instead of the real cwd.
+    state = {"cwd": pathlib.PureWindowsPath(start), "moves": 0}
+
+    def chdir(path):
+        assert path == ".."
+        state["moves"] += 1
+        assert state["moves"] < 50, "walked past the filesystem root"
+        state["cwd"] = state["cwd"].parent
+
+    monkeypatch.setattr(conf.os, "chdir", chdir)
+    monkeypatch.setattr(conf.os, "getcwd", lambda: str(state["cwd"]))
+    monkeypatch.setattr(conf, "Path", types.SimpleNamespace(cwd=lambda: state["cwd"]), raising=False)
+
+    with pytest.raises(SystemExit):
+        _probe(conf)()
+
+    assert str(state["cwd"]) == root
+
+
+def test_config_search_stops_at_the_real_root(conf):
+    with pytest.raises(SystemExit):
+        _probe(conf)()
+
+    assert pathlib.Path.cwd() == pathlib.Path(pathlib.Path.cwd().anchor)
+
+
+def test_config_search_finds_project_in_parent_folder(conf, tmp_path, monkeypatch):
+    _write_project(conf)
+    nested = tmp_path / "sources" / "app"
+    nested.mkdir(parents=True)
+    monkeypatch.chdir(nested)
+
+    config = conf.ProjectConfig()
+
+    assert pathlib.Path.cwd() == tmp_path
+    assert config.path == str(tmp_path)
+
+
+def test_import_outside_a_project_keeps_the_working_directory(conf, tmp_path):
+    nested = tmp_path / "sources" / "app"
+    nested.mkdir(parents=True)
+
+    result = _import_conf_in_subprocess(nested)
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == str(nested)
+    assert [path for path in tmp_path.rglob("*") if path.is_file()] == []

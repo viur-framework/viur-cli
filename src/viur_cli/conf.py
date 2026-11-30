@@ -5,6 +5,7 @@ import requests
 import os
 import contextlib as _contextlib
 import io as _io
+from pathlib import Path
 from .utils import echo_error, echo_fatal, echo_info
 from .version import __version__ as cli_version
 
@@ -54,7 +55,8 @@ class Config(dict):
             os.chdir("..")
             changed = True
 
-            if os.getcwd() == "/":
+            # a filesystem root is its own parent, whatever the platform calls it
+            if (cwd := Path.cwd()) == cwd.parent:
                 if self.path:
                     self.save()
                     self.load()
