@@ -8,7 +8,7 @@ import requests
 from .conf import config
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from .cli import cli
-from .utils import echo_success, echo_fatal, echo_error, echo_info
+from .utils import echo_success, echo_fatal, echo_info
 
 REPOS = {
     "vi": ("viur-framework/viur-vi", "viur-vi.zip"),
@@ -27,7 +27,10 @@ def get_version_info(software: str, version: str) -> tuple[str, str]:
     exists and to translate ``"latest"`` into the corresponding semver.
     On success, also writes the resolved version into ``project.json``
     under ``default.builds[<software>]`` so subsequent installs are
-    reproducible.
+    reproducible. Aborts via ``echo_fatal``, without touching
+    ``project.json``, when GitHub cannot be reached, answers with an
+    error (unknown release, rate limit) or describes a release that
+    lacks the archive to download.
 
     Args:
         software: One of the keys in :data:`REPOS` (``vi``, ``admin``,
@@ -36,9 +39,8 @@ def get_version_info(software: str, version: str) -> tuple[str, str]:
             the literal ``"latest"``.
 
     Returns:
-        Tuple ``(real_version, download_url)``. ``real_version`` may be
-        ``None`` if the GitHub API request failed; the function falls
-        back to the unvalidated ``version`` for the URL in that case.
+        Tuple ``(real_version, download_url)``; ``real_version`` is the
+        release as GitHub names it (e.g. ``"v4.0.8"``).
     """
     repo, download_name = REPOS[software]
 
@@ -54,30 +56,38 @@ def get_version_info(software: str, version: str) -> tuple[str, str]:
     else:
         url = f"https://api.github.com/repos/{repo}/releases/tags/v{version}"
 
-    if not (req := requests.get(url, timeout=_API_TIMEOUT)).ok:
-        echo_error(f"Error while fetching version info (request failed): {req.status_code} {req.reason}")
-        real_version = None  # Unknown
-    else:
-        # It's a validated and real existing version, so save it the project.json if necessary!
-        real_version: str = req.json()["name"]
-        version_str = real_version.lstrip("v")
+    try:
+        req = requests.get(url, timeout=_API_TIMEOUT)
+    except requests.RequestException as e:
+        echo_fatal(f"Error while fetching version info from {url}: {e}")
 
-        if software not in config["default"]["builds"]:
-            config["default"]["builds"][software] = {
-                "kind": "exec",
-                "command": f"viur {software} install {version_str if version != 'latest' else ''}".strip(),
-            }
+    if not req.ok:
+        echo_fatal(f"Error while fetching version info from {url}: {req.status_code} {req.reason}")
 
-        if config["default"]["builds"][software].get("version") != version_str:
-            config["default"]["builds"][software]["version"] = version_str
-            config.save()
+    try:
+        release = req.json()
+        real_version: str = release["name"]
+        if not (version_str := real_version.lstrip("v")):
+            raise ValueError("release without a name")
+        assets = [asset["name"] for asset in release["assets"]]
+    except (ValueError, LookupError, TypeError, AttributeError):
+        echo_fatal(f"Unexpected answer from {url}")
 
-    if not real_version and version == "latest":
-        download_url = f"https://github.com/{repo}/releases/latest/download/{download_name}"
-    else:
-        # if the request before didn't failed, we use always the version
-        tag = real_version if real_version else f"v{version}"
-        download_url = f"https://github.com/{repo}/releases/download/{tag}/{download_name}"
+    if download_name not in assets:
+        echo_fatal(f"Release {real_version} of {repo} does not provide {download_name}")
+
+    # It's a validated and real existing version, so save it the project.json if necessary!
+    if software not in config["default"]["builds"]:
+        config["default"]["builds"][software] = {
+            "kind": "exec",
+            "command": f"viur {software} install {version_str if version != 'latest' else ''}".strip(),
+        }
+
+    if config["default"]["builds"][software].get("version") != version_str:
+        config["default"]["builds"][software]["version"] = version_str
+        config.save()
+
+    download_url = f"https://github.com/{repo}/releases/download/{real_version}/{download_name}"
 
     return real_version, download_url
 

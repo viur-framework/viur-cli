@@ -78,9 +78,14 @@ def _use_config(monkeypatch, package, builds=None):
     return config
 
 
+def _release(name, assets=("viur-vi.zip", "source.zip")):
+    """The part of a GitHub release description the installers read."""
+    return {"name": name, "assets": [{"name": asset} for asset in assets]}
+
+
 def _fake_release(monkeypatch, package, name):
     """Let the GitHub releases API answer every request with a release called ``name``."""
-    response = types.SimpleNamespace(ok=True, json=lambda: {"name": name})
+    response = types.SimpleNamespace(ok=True, json=lambda: _release(name))
     monkeypatch.setattr(package.requests, "get", lambda url, **kwargs: response)
 
 
@@ -542,7 +547,7 @@ def test_get_version_info_queries_github_with_timeout(package, monkeypatch):
 
     def get(url, **kwargs):
         calls.append((url, kwargs.get("timeout")))
-        return types.SimpleNamespace(ok=True, json=lambda: {"name": "v4.0.8"})
+        return types.SimpleNamespace(ok=True, json=lambda: _release("v4.0.8"))
 
     monkeypatch.setattr(package.requests, "get", get)
 
@@ -550,3 +555,61 @@ def test_get_version_info_queries_github_with_timeout(package, monkeypatch):
 
     assert [url for url, _ in calls] == ["https://api.github.com/repos/viur-framework/vi-admin/releases/tags/v4.0.8"]
     assert calls[0][1] and calls[0][1] > 0
+
+
+def _http_error(status_code, reason):
+    return types.SimpleNamespace(ok=False, status_code=status_code, reason=reason, json=lambda: {"message": reason})
+
+
+def _not_json():
+    raise ValueError("Expecting value")
+
+
+FAILED_LOOKUPS = {
+    "not-found": (_http_error(404, "Not Found"), "404 Not Found"),
+    "rate-limit": (_http_error(403, "rate limit exceeded"), "403 rate limit exceeded"),
+    "unreachable": (requests.ConnectionError("no route to host"), "no route to host"),
+    "timeout": (requests.Timeout("read timed out"), "read timed out"),
+    "no-asset": (types.SimpleNamespace(ok=True, json=lambda: _release("v4.0.8", assets=("notes.txt",))), "viur-vi.zip"),
+    "no-name": (types.SimpleNamespace(ok=True, json=lambda: _release(None)), "Unexpected answer"),
+    "empty-name": (types.SimpleNamespace(ok=True, json=lambda: _release("")), "Unexpected answer"),
+    "no-json": (types.SimpleNamespace(ok=True, json=_not_json), "Unexpected answer"),
+}
+
+
+def _fake_lookup(monkeypatch, package, answer):
+    def get(url, **kwargs):
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(package.requests, "get", get)
+
+
+@pytest.mark.parametrize("version", ["latest", "4.0.8"])
+@pytest.mark.parametrize(("answer", "reason"), FAILED_LOOKUPS.values(), ids=FAILED_LOOKUPS)
+def test_get_version_info_aborts_on_failed_lookup(package, monkeypatch, capsys, version, answer, reason):
+    config = _use_config(monkeypatch, package)
+    _fake_lookup(monkeypatch, package, answer)
+
+    with pytest.raises(SystemExit):
+        package.get_version_info("admin", version)
+
+    assert reason in capsys.readouterr().out
+    assert config["default"]["builds"] == {}
+    assert config.saves == 0
+
+
+def test_install_stops_before_download_on_failed_lookup(package, monkeypatch, tmp_path, capsys):
+    _use_config(monkeypatch, package)
+    _fake_lookup(monkeypatch, package, _http_error(403, "rate limit exceeded"))
+    downloads = _fake_download(monkeypatch, _zip_bytes("index.html"))
+    (tmp_path / "deploy" / "admin").mkdir(parents=True)
+    (tmp_path / "deploy" / "admin" / "old.js").touch()
+
+    with pytest.raises(SystemExit):
+        package._install_admin("latest", target="admin", profile="default")
+
+    assert downloads == []
+    assert "Installed admin" not in capsys.readouterr().out
+    assert _files_below(tmp_path) == ["deploy/admin/old.js"]
