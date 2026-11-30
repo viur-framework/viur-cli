@@ -170,3 +170,10 @@ def test_env_lists_builds_without_version(mods, monkeypatch):
     assert "Error while collecting viur info" not in result.output
     assert "admin: 4.1.0" in result.output
     assert "web: -" in result.output
+
+
+def test_no_builds_message_names_both_tools(mods, monkeypatch, capsys):
+    _fake_audit(monkeypatch, mods.local, NO_BUILDS)
+
+    assert mods.local.do_checks(dev=False) is True
+    assert "No npm/pnpm builds found in config - skipping npm/pnpm audit" in capsys.readouterr().out

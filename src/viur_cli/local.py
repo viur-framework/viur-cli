@@ -329,7 +329,7 @@ def do_checks(dev: bool = True, profile: str = "default") -> bool:
 
     if not npm_builds and not custom_audits:
         click.echo("\n\n" + "=" * 60)
-        click.echo("No npm/pnpm builds found in config - skipping npm audit")
+        click.echo("No npm/pnpm builds found in config - skipping npm/pnpm audit")
         click.echo("=" * 60)
 
     for build in npm_builds:
