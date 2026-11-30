@@ -177,3 +177,10 @@ def test_no_builds_message_names_both_tools(mods, monkeypatch, capsys):
 
     assert mods.local.do_checks(dev=False) is True
     assert "No npm/pnpm builds found in config - skipping npm/pnpm audit" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("stdout", ["[]", "null", '"ok"', "{}", '{"dependencies": null}'])
+def test_pip_audit_report_without_dependency_list_fails_check(mods, monkeypatch, stdout):
+    _fake_audit(monkeypatch, mods.local, NO_BUILDS, pip_audit=(0, stdout))
+
+    assert mods.local.do_checks(dev=False) is False

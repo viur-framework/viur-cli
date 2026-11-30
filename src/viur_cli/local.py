@@ -273,12 +273,15 @@ def do_checks(dev: bool = True, profile: str = "default") -> bool:
         else:
             try:
                 data = json.loads(result.stdout)
-            except json.JSONDecodeError as e:
+                # A report without a dependency list says nothing about what was audited.
+                if not isinstance(data, dict) or not isinstance(data.get("dependencies"), list):
+                    raise ValueError("report has no dependency list")
+            except ValueError as e:
                 has_vulnerabilities = True
                 echo_error(f"Failed to parse pip-audit output: {e}")
                 echo_error(f"Raw output (truncated): {result.stdout[:500]}")
             else:
-                deps = data.get("dependencies", [])
+                deps = data["dependencies"]
                 vuln_deps = [d for d in deps if d.get("vulns")]
                 total_vulns = sum(len(d["vulns"]) for d in vuln_deps)
 
