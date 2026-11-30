@@ -37,8 +37,11 @@ What comes with it:
 - **Version strings with placeholders.** `live-$(year)-$(month)-$(day)` or
   `dev-$(user)-$(ref)` are resolved at deploy time.
 - **A security gate.** `viur check` runs `pip-audit` over the Python
-  environment and `npm audit` / `pnpm audit` over every npm/pnpm build; `viur cloud deploy app`
-  runs it first, then regenerates `deploy/requirements.txt`, then uploads.
+  environment and `npm audit` / `pnpm audit` over every npm/pnpm build of the
+  given profile; `viur cloud deploy app` runs it first for the profile it
+  deploys, then regenerates `deploy/requirements.txt`, then uploads. The gate
+  fails closed: a missing `uvx`, `npm` or `pnpm`, or an audit that cannot
+  complete, fails the check.
 
 ## Requirements
 
