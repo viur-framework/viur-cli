@@ -504,36 +504,40 @@ def deploy(action, profile, name, ext, yes, skip_checks: bool, database, additio
 
         app_yaml = Path(conf["distribution_folder"]) / conf.get("appyaml", "app.yaml")
         app_yaml_tmp = app_yaml_hidden = None
-        # "appyaml_substitition" is the deprecated misspelling of the key, existing project.json files use it
-        if appyaml_substitution := conf.get("appyaml_substitution", conf.get("appyaml_substitition")):
-            app_yaml_tmp = app_yaml.with_stem(f"app{time.time_ns()}.tmp")
-
-            susbtitutions = {
-                "$PROJECT_ID": conf["application_name"],
-                "$PROJECT_VERSION": version,
-                "$CLI_PROFILE": profile,
-            }
-            if isinstance(appyaml_substitution, dict):
-                susbtitutions |= appyaml_substitution
-
-            new_content = app_yaml.read_text()
-            for pattern, replacment in susbtitutions.items():
-                new_content = new_content.replace(pattern, replacment)
-            app_yaml_tmp.write_text(new_content)
-            additional_args = [f"--appyaml={app_yaml_tmp.resolve()}", *additional_args]
-
-            # Sadly the --appyaml does only work if the deploy dir does not contain an app.yaml,
-            # thefore we make it "hidden" for the gcloud CLI if there is "app.yaml" is not
-            # named differently
-            if app_yaml.name == "app.yaml":
-                app_yaml_hidden = app_yaml.with_stem(f".{app_yaml.stem}")
-                app_yaml.rename(app_yaml_hidden)
-
-        elif app_yaml.name != "app.yaml":
-            # No substitution is used, but an different app.yaml name
-            additional_args = [f"--appyaml={app_yaml.resolve()}", *additional_args]
-
         try:
+            # "appyaml_substitition" is the deprecated misspelling of the key, existing project.json files use it
+            if appyaml_substitution := conf.get("appyaml_substitution", conf.get("appyaml_substitition")):
+                susbtitutions = {
+                    "$PROJECT_ID": conf["application_name"],
+                    "$PROJECT_VERSION": version,
+                    "$CLI_PROFILE": profile,
+                }
+                if isinstance(appyaml_substitution, dict):
+                    susbtitutions |= appyaml_substitution
+
+                new_content = app_yaml.read_text()
+                for pattern, replacment in susbtitutions.items():
+                    # Not converted: str() of a JSON true, null or list is not what app.yaml would need.
+                    if not isinstance(replacment, str):
+                        echo_fatal(
+                            f"appyaml_substitution: the value for {pattern!r} must be a string, "
+                            f"not {type(replacment).__name__}"
+                        )
+                    new_content = new_content.replace(pattern, replacment)
+                app_yaml_tmp = app_yaml.with_stem(f"app{time.time_ns()}.tmp")
+                app_yaml_tmp.write_text(new_content)
+                additional_args = [f"--appyaml={app_yaml_tmp.resolve()}", *additional_args]
+
+                # Sadly the --appyaml does only work if the deploy dir does not contain an app.yaml,
+                # thefore we make it "hidden" for the gcloud CLI if there is "app.yaml" is not
+                # named differently
+                if app_yaml.name == "app.yaml":
+                    app_yaml_hidden = app_yaml.rename(app_yaml.with_stem(f".{app_yaml.stem}"))
+
+            elif app_yaml.name != "app.yaml":
+                # No substitution is used, but an different app.yaml name
+                additional_args = [f"--appyaml={app_yaml.resolve()}", *additional_args]
+
             deploy_argv = [
                 "gcloud",
                 "app",
@@ -549,7 +553,7 @@ def deploy(action, profile, name, ext, yes, skip_checks: bool, database, additio
             _run_deploy(deploy_argv)
         finally:
             if app_yaml_tmp is not None:
-                app_yaml_tmp.unlink()
+                app_yaml_tmp.unlink(missing_ok=True)
             if app_yaml_hidden is not None:
                 app_yaml_hidden.rename(app_yaml)
 

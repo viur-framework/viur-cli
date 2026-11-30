@@ -19,14 +19,15 @@ def cloud(tmp_path, monkeypatch):
     return importlib.import_module("viur_cli.cloud")
 
 
-def _deploy(monkeypatch, cloud, appyaml="app.yaml", returncode=0, **profile_keys):
-    """Run `deploy app` for a profile with the given extra keys, without running any command.
+def _prepare(monkeypatch, cloud, appyaml="app.yaml", returncode=0, **profile_keys):
+    """Set up a deploy folder and a profile with the given extra keys; no command will really run.
 
     :param appyaml: Name of the app.yaml inside the deploy folder; written with ``APP_YAML`` as content.
-    :param returncode: Exit code of the faked gcloud; a non-zero one has to end the deploy with that code.
+    :param returncode: Exit code of the faked gcloud.
     :param profile_keys: Additional keys of the deployed profile.
-    :return: The argv handed to ``subprocess.run`` and the content of the file its ``--appyaml`` named
-        while the command ran, ``None`` without ``--appyaml``.
+    :return: A callable running `deploy app`, and the list it fills with one entry per faked gcloud call:
+        the argv and the content of the file its ``--appyaml`` named while the command ran,
+        ``None`` without ``--appyaml``.
     """
     deploy_dir = Path("deploy")
     deploy_dir.mkdir()
@@ -61,6 +62,16 @@ def _deploy(monkeypatch, cloud, appyaml="app.yaml", returncode=0, **profile_keys
             database=None,
             additional_args=(),
         )
+
+    return deploy, seen
+
+
+def _deploy(monkeypatch, cloud, appyaml="app.yaml", returncode=0, **profile_keys):
+    """Run `deploy app` as set up by ``_prepare``; a non-zero ``returncode`` has to end it with that code.
+
+    :return: The argv and ``--appyaml`` content of the one gcloud call.
+    """
+    deploy, seen = _prepare(monkeypatch, cloud, appyaml, returncode, **profile_keys)
 
     if returncode:
         with pytest.raises(SystemExit) as exit_info:
@@ -179,3 +190,51 @@ def test_other_deploys_exit_with_gcloud_code(cloud, monkeypatch, action, databas
         deploy()
 
     assert [argv[:3] for argv in seen] == [command]
+
+
+def _assert_untouched():
+    assert [path.name for path in Path("deploy").iterdir()] == ["app.yaml"]
+    assert Path("deploy/app.yaml").read_text() == APP_YAML
+
+
+@pytest.mark.parametrize("value", [8080, True, None, ["a"]])
+def test_non_string_substitution_value_is_rejected(cloud, monkeypatch, capsys, value):
+    deploy, seen = _prepare(monkeypatch, cloud, appyaml_substitution={"$CUSTOM": value})
+
+    with pytest.raises(SystemExit) as exit_info:
+        deploy()
+
+    assert exit_info.value.code == 1
+    assert "$CUSTOM" in capsys.readouterr().out
+    assert seen == []
+    _assert_untouched()
+
+
+def test_failing_temp_file_write_leaves_nothing_behind(cloud, monkeypatch):
+    deploy, seen = _prepare(monkeypatch, cloud, appyaml_substitution=True)
+    write_text = Path.write_text
+
+    def partial_write(self, data, *args, **kwargs):
+        write_text(self, data[:5], *args, **kwargs)
+        raise OSError("No space left on device")
+
+    with monkeypatch.context() as patch, pytest.raises(OSError, match="No space left"):
+        patch.setattr(Path, "write_text", partial_write)
+        deploy()
+
+    assert seen == []
+    _assert_untouched()
+
+
+def test_failing_appyaml_rename_leaves_nothing_behind(cloud, monkeypatch):
+    deploy, seen = _prepare(monkeypatch, cloud, appyaml_substitution=True)
+
+    def no_rename(self, target):
+        raise PermissionError("rename denied")
+
+    with monkeypatch.context() as patch, pytest.raises(PermissionError, match="rename denied"):
+        patch.setattr(Path, "rename", no_rename)
+        deploy()
+
+    assert seen == []
+    _assert_untouched()
