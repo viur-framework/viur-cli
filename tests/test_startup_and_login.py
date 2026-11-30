@@ -150,9 +150,34 @@ def occupied_port():
         yield sock.getsockname()[1]
 
 
-def test_login_reports_occupied_port_without_traceback(login, monkeypatch, capsys, occupied_port):
-    opened = []
+def test_login_uses_another_port_when_the_default_is_occupied(login, monkeypatch, capsys, occupied_port):
     monkeypatch.setattr(login, "PORT", occupied_port)
+
+    servers, result, url = _start_login(login, monkeypatch)
+    port = servers[0].server_port
+    target = _redirect_target(url)
+
+    assert port != occupied_port
+    assert servers[0].socket.getsockname() == ("127.0.0.1", port)
+    assert target == f"http://localhost:{port}"
+
+    assert _deliver_cookie(target) == 200
+    result["thread"].join(timeout=5)
+
+    assert result["value"] is True
+    assert login.scriptor_config["cookies"] == {"viur_cookie_test": "abc123"}
+    out = capsys.readouterr().out
+    assert "WARNING" in out
+    assert str(occupied_port) in out
+
+
+def test_login_reports_unusable_ports_without_traceback(login, monkeypatch, capsys):
+    opened = []
+
+    def no_port(*args, **kwargs):
+        raise OSError(98, "Address already in use")
+
+    monkeypatch.setattr(login, "make_server", no_port)
     monkeypatch.setattr(login.webbrowser, "open", opened.append)
 
     assert login.ensure_login("", host="https://viur.invalid") is False
@@ -160,4 +185,4 @@ def test_login_reports_occupied_port_without_traceback(login, monkeypatch, capsy
     assert opened == []
     out = capsys.readouterr().out
     assert "ERROR" in out
-    assert str(occupied_port) in out
+    assert str(login.PORT) in out

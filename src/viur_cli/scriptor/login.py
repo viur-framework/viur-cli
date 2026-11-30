@@ -4,7 +4,7 @@ import urllib.parse
 import webbrowser
 from wsgiref.simple_server import make_server
 from ..conf import scriptor_config
-from ..utils import echo_error
+from ..utils import echo_error, echo_warning
 
 # The callback receives the session cookie, so it must not be reachable from other machines.
 HOST = "127.0.0.1"
@@ -34,6 +34,10 @@ def ensure_login(
     Starts a local callback server, sends the browser to ``get_cookie_for_app`` of the
     ViUR instance and waits for the redirect that carries the cookie.
 
+    When port ``PORT`` is taken, a free port chosen by the system is used instead. That
+    only works while ``conf.user.redirect_whitelist`` of the ViUR instance accepts any
+    localhost port, which is its default.
+
     :param app: Project id; used to build the host when ``host`` is not given.
     :param open_browser: Open the login URL in the browser; when ``False`` it is only printed.
     :param host: Base URL of the ViUR instance, defaults to ``https://{app}.appspot.com``.
@@ -43,8 +47,16 @@ def ensure_login(
     try:
         httpd = make_server(HOST, PORT, callback_app)
     except OSError as e:
-        echo_error(f"Cannot listen on {HOST}:{PORT} for the login callback: {e.strerror or e}")
-        return False
+        try:
+            httpd = make_server(HOST, 0, callback_app)
+        except OSError:
+            echo_error(f"Cannot listen on {HOST}:{PORT} for the login callback: {e.strerror or e}")
+            return False
+        echo_warning(
+            f"Port {PORT} is not available ({e.strerror or e}), using port {httpd.server_port} instead. "
+            f"If the server answers with 403 Forbidden, its redirect whitelist does not allow this port: "
+            f"free port {PORT} and try again."
+        )
 
     with httpd:
         sa = httpd.socket.getsockname()
@@ -52,7 +64,7 @@ def ensure_login(
 
         if host is None:
             host = f"https://{app}.appspot.com"
-        url = f"{host}/vi/user/get_cookie_for_app?redirect_to=http://localhost:{PORT}"
+        url = f"{host}/vi/user/get_cookie_for_app?redirect_to=http://localhost:{httpd.server_port}"
         if open_browser:
             webbrowser.open(url)
         else:
