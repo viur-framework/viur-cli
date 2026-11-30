@@ -2,7 +2,7 @@
 import contextvars
 import urllib.parse
 import webbrowser
-from wsgiref.simple_server import make_server
+from wsgiref.simple_server import WSGIRequestHandler, make_server
 from ..conf import scriptor_config
 from ..utils import echo_error, echo_warning
 
@@ -21,6 +21,17 @@ def callback_app(environ: dict, start_response):
 
 callback_app.cookie = contextvars.ContextVar("Cookie")
 callback_app.app = contextvars.ContextVar("App")
+
+
+class QuietRequestHandler(WSGIRequestHandler):
+    """Request handler that logs nothing.
+
+    The request line of the login callback carries the session cookie, and the default
+    handler prints every request line to stderr.
+    """
+
+    def log_message(self, format, *args):
+        pass
 
 
 def ensure_login(
@@ -45,10 +56,10 @@ def ensure_login(
         cannot be started.
     """
     try:
-        httpd = make_server(HOST, PORT, callback_app)
+        httpd = make_server(HOST, PORT, callback_app, handler_class=QuietRequestHandler)
     except OSError as e:
         try:
-            httpd = make_server(HOST, 0, callback_app)
+            httpd = make_server(HOST, 0, callback_app, handler_class=QuietRequestHandler)
         except OSError:
             echo_error(f"Cannot listen on {HOST}:{PORT} for the login callback: {e.strerror or e}")
             return False

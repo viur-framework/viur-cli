@@ -222,3 +222,16 @@ def test_login_stores_the_cookie_in_a_config_without_cookies(login, monkeypatch)
     assert result.get("value") is True
     assert login.scriptor_config.get("cookies") == {"viur_cookie_test": "abc123"}
     assert login.scriptor_config.saved
+
+
+def test_login_does_not_print_the_cookie(login, monkeypatch, capsys):
+    monkeypatch.setattr(login, "PORT", _free_port())
+
+    servers, result, url = _start_login(login, monkeypatch)
+    assert _deliver_cookie(_redirect_target(url)) == 200
+    result["thread"].join(timeout=5)
+
+    assert result.get("value") is True
+    captured = capsys.readouterr()
+    assert "abc123" not in captured.out + captured.err
+    assert "cookie=" not in captured.out + captured.err
