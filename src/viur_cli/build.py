@@ -16,9 +16,10 @@ def _build(conf, name, build_cfg, additional_args):
         build_cfg: The build entry itself. Required keys depend on
             ``kind``:
 
-            * ``kind == "npm"`` / ``"pnpm"`` — needs ``source`` (relative to
-              ``conf['sources_folder']``) and ``command`` (the npm
-              script name to run).
+            * ``kind == "npm"`` / ``"pnpm"`` — needs ``command`` (the npm
+              script name to run); ``source`` (relative to
+              ``conf['sources_folder']``) defaults to the sources
+              folder itself.
             * ``kind == "exec"`` — needs ``command`` (a shell string
               executed verbatim).
 
@@ -34,7 +35,7 @@ def _build(conf, name, build_cfg, additional_args):
             utils.system(
                 " && ".join(
                     (
-                        f"cd {os.path.join(conf['sources_folder'], build_cfg['source'])}",
+                        f"cd {os.path.join(conf['sources_folder'], build_cfg.get('source') or '')}",
                         f"{tool} install",
                         f"{tool} run {build_cfg['command']}",
                     )
@@ -59,7 +60,8 @@ def _clean(conf, name, build_cfg):
             * ``target`` (npm/pnpm only) — deleted under
               ``conf['distribution_folder']``; must be a plain folder
               name, anything else aborts
-            * ``source`` (npm/pnpm only) — its ``node_modules`` is dropped
+            * ``source`` (npm/pnpm only) — its ``node_modules`` is dropped;
+              defaults to the sources folder itself
             * ``clean`` (any kind) — explicit shell command run after
               the kind-specific cleanup
 
@@ -78,7 +80,7 @@ def _clean(conf, name, build_cfg):
                 utils.rmdir(target_dir)
 
             # todo: Later, call "npm run clean" or a similar command when it exists
-            node_modules = os.path.join(conf["sources_folder"], build_cfg["source"], "node_modules")
+            node_modules = os.path.join(conf["sources_folder"], build_cfg.get("source") or "", "node_modules")
             utils.echo_info(f"  - dropping {node_modules}")
             utils.rmdir(node_modules)
 

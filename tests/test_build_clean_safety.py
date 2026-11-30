@@ -160,3 +160,49 @@ def test_clean_drops_plain_target_and_node_modules(mods, project, kind):
 )
 def test_is_plain_folder_name(mods, name, plain):
     assert mods.utils.is_plain_folder_name(name) is plain
+
+
+@pytest.mark.parametrize("kind", ["npm", "pnpm"])
+@pytest.mark.parametrize("build_cfg", [{}, {"source": None}, {"source": ""}])
+def test_build_without_source_runs_in_sources_folder(mods, monkeypatch, kind, build_cfg):
+    cmds = []
+    monkeypatch.setattr(mods.utils, "system", cmds.append)
+
+    mods.build._build(_profile(), "fe", {"kind": kind, "command": "build", **build_cfg}, ())
+
+    assert cmds == [f"cd ./sources/ && {kind} install && {kind} run build"]
+
+
+@pytest.mark.parametrize("kind", ["npm", "pnpm"])
+@pytest.mark.parametrize("build_cfg", [{}, {"source": None}, {"source": ""}])
+def test_clean_without_source_drops_only_workspace_node_modules(mods, project, kind, build_cfg):
+    mods.build._clean(_profile(), "fe", {"kind": kind, **build_cfg})
+
+    assert not (project / "sources" / "node_modules").exists()
+    assert (project / "sources").is_dir()
+    _assert_untouched(project)
+
+
+@pytest.mark.parametrize("sources_folder", [".", "./", ""])
+def test_clean_without_source_keeps_project_when_sources_folder_is_cwd(mods, project, sources_folder):
+    (project / "node_modules" / "pkg").mkdir(parents=True)
+    conf = {**_profile(), "sources_folder": sources_folder}
+
+    mods.build._clean(conf, "fe", {"kind": "npm"})
+
+    assert not (project / "node_modules").exists()
+    assert (project / "sources" / "node_modules" / "pkg").is_dir()
+    _assert_untouched(project)
+
+
+@pytest.mark.parametrize("source", ["../..", "../../outside/sub", "fe/../../.."])
+def test_clean_refuses_source_leaving_cwd(mods, project, source):
+    (project.parent / "node_modules" / "pkg").mkdir(parents=True)
+    (project.parent / "outside" / "sub" / "node_modules" / "pkg").mkdir(parents=True)
+
+    with pytest.raises(SystemExit):
+        mods.build._clean(_profile(), "fe", {"kind": "npm", "source": source})
+
+    assert (project.parent / "node_modules" / "pkg").is_dir()
+    assert (project.parent / "outside" / "sub" / "node_modules" / "pkg").is_dir()
+    _assert_untouched(project)
