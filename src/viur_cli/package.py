@@ -61,7 +61,7 @@ def get_version_info(software: str, version: str) -> tuple[str, str]:
                 "command": f"viur package install {software} {version_str if version != 'latest' else ''}".strip(),
             }
 
-        if config["default"]["builds"].get("version") != version_str:
+        if config["default"]["builds"][software].get("version") != version_str:
             config["default"]["builds"][software]["version"] = version_str
             config.save()
 
