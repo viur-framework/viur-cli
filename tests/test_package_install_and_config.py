@@ -4,8 +4,11 @@ Run: uv run --with pytest pytest tests
 """
 
 import importlib
+import io
 import json
+import tempfile
 import types
+import urllib.error
 import zipfile
 import urllib.request
 
@@ -195,13 +198,105 @@ def _record_steps(monkeypatch, package):
     return labels
 
 
+def _zip_bytes(*names):
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for name in names:
+            archive.writestr(name, "x")
+    return buffer.getvalue()
+
+
+def _fake_download(monkeypatch, payload):
+    """Serve ``payload`` (bytes, or an exception to raise) for every download; return the recorded calls."""
+    calls = []
+
+    class Response(io.BytesIO):
+        def info(self):
+            return {}
+
+    def urlopen(url, data=None, timeout=None, **kwargs):
+        calls.append({"url": url, "timeout": timeout})
+        if isinstance(payload, Exception):
+            raise payload
+        return Response(payload)
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    return calls
+
+
 def test_install_scriptor_labels_every_step(package, monkeypatch, capsys):
     _use_config(monkeypatch, package)
     monkeypatch.setattr(package, "get_version_info", lambda software, version: ("v1.2.3", "https://example.invalid/"))
-    monkeypatch.setattr(package, "urlretrieve", lambda url, path: zipfile.ZipFile(path, "w").close(), raising=False)
+    _fake_download(monkeypatch, _zip_bytes("deploy/scriptor/index.html"))
     labels = _record_steps(monkeypatch, package)
 
     package._install_scriptor("latest", target="scriptor", profile="default")
 
     assert labels == ["downloading scriptor...", "clearing scriptor...", "extracting scriptor...", "success!"]
     assert "Installed scriptor v1.2.3" in capsys.readouterr().out
+
+
+@pytest.fixture
+def installer(package, monkeypatch, tmp_path):
+    """Run one of the installers inside a project whose temp folder is ``tmp_path / "tmp"``."""
+    _use_config(monkeypatch, package)
+    monkeypatch.setattr(
+        package, "get_version_info", lambda software, version: ("v1.2.3", f"https://x.invalid/{software}")
+    )
+    (tmp_path / "tmp").mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "tmp"))
+    old_install = tmp_path / "deploy" / "old" / "old.js"
+    old_install.parent.mkdir(parents=True)
+    old_install.touch()
+
+    def install(software):
+        getattr(package, f"_install_{software}")("latest", target="old", profile="default")
+
+    return install
+
+
+def _leftovers(tmp_path):
+    return [*tmp_path.rglob("*.zip"), *(tmp_path / "tmp").iterdir()]
+
+
+@pytest.mark.parametrize(
+    ("software", "member", "installed"),
+    [
+        ("admin", "index.html", "deploy/old/index.html"),
+        ("vi", "main.html", "deploy/old/main.html"),
+        ("scriptor", "deploy/scriptor/index.html", "deploy/scriptor/index.html"),
+    ],
+)
+def test_install_downloads_with_timeout_and_cleans_up(installer, monkeypatch, tmp_path, software, member, installed):
+    calls = _fake_download(monkeypatch, _zip_bytes(member))
+
+    installer(software)
+
+    assert [call["url"] for call in calls] == [f"https://x.invalid/{software}"]
+    assert calls[0]["timeout"] and calls[0]["timeout"] > 0
+    assert (tmp_path / installed).is_file()
+    assert not (tmp_path / "deploy" / "old" / "old.js").exists()
+    assert _leftovers(tmp_path) == []
+
+
+@pytest.mark.parametrize("software", ["admin", "vi", "scriptor"])
+def test_install_removes_download_when_extraction_fails(installer, monkeypatch, tmp_path, software):
+    _fake_download(monkeypatch, b"not a zip archive")
+
+    with pytest.raises(zipfile.BadZipFile):
+        installer(software)
+
+    assert _leftovers(tmp_path) == []
+
+
+@pytest.mark.parametrize("software", ["admin", "vi", "scriptor"])
+@pytest.mark.parametrize("error", [urllib.error.URLError("no route to host"), TimeoutError("timed out")])
+def test_install_aborts_cleanly_when_download_fails(installer, monkeypatch, tmp_path, capsys, software, error):
+    _fake_download(monkeypatch, error)
+
+    with pytest.raises(SystemExit):
+        installer(software)
+
+    assert f"Unable to download https://x.invalid/{software}" in capsys.readouterr().out
+    assert (tmp_path / "deploy" / "old" / "old.js").exists()
+    assert _leftovers(tmp_path) == []

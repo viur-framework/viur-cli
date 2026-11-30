@@ -1,11 +1,12 @@
 import os
 import shutil
+import tempfile
+import urllib.request
 import zipfile
 import click
 import requests
 from .conf import config
 from pathlib import Path
-from urllib.request import urlretrieve
 from .cli import cli
 from .utils import echo_success, echo_fatal, echo_error, echo_info
 
@@ -230,6 +231,26 @@ def checkreturncode(output):
         echo_fatal("update exited with a non zero success code")
 
 
+_DOWNLOAD_TIMEOUT = 60
+"""Seconds a download may stall on connecting or on a single read before it is aborted."""
+
+
+def _download(url: str, destination: Path) -> None:
+    """Download `url` into the file `destination`.
+
+    Aborts via ``echo_fatal`` when the server cannot be reached, answers
+    with an error, or stalls for longer than :data:`_DOWNLOAD_TIMEOUT`.
+
+    :param url: Address of the file to fetch.
+    :param destination: File to write; an existing file is replaced.
+    """
+    try:
+        with urllib.request.urlopen(url, timeout=_DOWNLOAD_TIMEOUT) as response, destination.open("wb") as f:
+            shutil.copyfileobj(response, f)
+    except OSError as e:
+        echo_fatal(f"Unable to download {url}: {e}")
+
+
 def _install_scriptor(version, target, profile):
     """Download the Scriptor frontend bundle and extract it into the deploy folder.
 
@@ -246,7 +267,6 @@ def _install_scriptor(version, target, profile):
     real_version, download_url = get_version_info("scriptor", version)
 
     scriptor_path = Path(dist_folder, target)
-    tmp_zip_file = Path("scriptor.zip")
 
     def step_label(step: int) -> str:
         if step == 1:
@@ -258,11 +278,15 @@ def _install_scriptor(version, target, profile):
         elif step == 4:
             return "success!"
 
-    with click.progressbar([1, 2, 3, 4], label="updating scriptor...", item_show_func=step_label) as bar:
+    with (
+        tempfile.TemporaryDirectory() as tmp_dir,
+        click.progressbar([1, 2, 3, 4], label="updating scriptor...", item_show_func=step_label) as bar,
+    ):
+        tmp_zip_file = Path(tmp_dir, "scriptor.zip")
         for element in bar:
             match element:
                 case 1:
-                    urlretrieve(download_url, tmp_zip_file)
+                    _download(download_url, tmp_zip_file)
                 case 2:
                     if os.path.exists(scriptor_path):
                         shutil.rmtree(scriptor_path)
@@ -272,7 +296,6 @@ def _install_scriptor(version, target, profile):
                     with zipfile.ZipFile(tmp_zip_file) as zip_f:
                         zip_f.extractall()
                 case 4:
-                    tmp_zip_file.unlink()
                     bar.label = "updated successful"
 
     echo_success(f"Installed scriptor {real_version}")
@@ -293,7 +316,6 @@ def _install_admin(version: str, target: str, profile: str = "default"):
     real_version, download_url = get_version_info("admin", version)
 
     admin_path = Path(dist_folder, target)
-    tmp_zip_file = Path("vi-admin.zip")
 
     def step_label(step: int) -> str:
         if step == 1:
@@ -305,10 +327,14 @@ def _install_admin(version: str, target: str, profile: str = "default"):
         elif step == 4:
             return "success!"
 
-    with click.progressbar([1, 2, 3, 4], label="updating admin...", item_show_func=step_label) as bar:
+    with (
+        tempfile.TemporaryDirectory() as tmp_dir,
+        click.progressbar([1, 2, 3, 4], label="updating admin...", item_show_func=step_label) as bar,
+    ):
+        tmp_zip_file = Path(tmp_dir, "vi-admin.zip")
         for element in bar:
             if element == 1:
-                urlretrieve(download_url, tmp_zip_file)
+                _download(download_url, tmp_zip_file)
             elif element == 2:
                 if os.path.exists(admin_path):
                     shutil.rmtree(admin_path)
@@ -316,7 +342,6 @@ def _install_admin(version: str, target: str, profile: str = "default"):
                 with zipfile.ZipFile(tmp_zip_file) as zip_f:
                     zip_f.extractall(admin_path)
             elif element == 4:
-                tmp_zip_file.unlink()
                 bar.label = "updated successful"
 
     echo_success(f"Installed admin {real_version}")
@@ -338,7 +363,6 @@ def _install_vi(version, target, profile):
     real_version, download_url = get_version_info("vi", version)
 
     vi_path = Path(dist_folder, target)
-    tmp_zip_file = Path("vi.zip")
 
     def step_label(step: int) -> str:
         if step == 1:
@@ -350,10 +374,14 @@ def _install_vi(version, target, profile):
         elif step == 4:
             return "success!"
 
-    with click.progressbar([1, 2, 3, 4], label="updating vi...", item_show_func=step_label) as bar:
+    with (
+        tempfile.TemporaryDirectory() as tmp_dir,
+        click.progressbar([1, 2, 3, 4], label="updating vi...", item_show_func=step_label) as bar,
+    ):
+        tmp_zip_file = Path(tmp_dir, "vi.zip")
         for element in bar:
             if element == 1:
-                urlretrieve(download_url, tmp_zip_file)
+                _download(download_url, tmp_zip_file)
             elif element == 2:
                 if os.path.exists(vi_path):
                     shutil.rmtree(vi_path)
@@ -361,7 +389,6 @@ def _install_vi(version, target, profile):
                 with zipfile.ZipFile(tmp_zip_file) as zip_f:
                     zip_f.extractall(vi_path)
             elif element == 4:
-                tmp_zip_file.unlink()
                 bar.label = "updated successful"
 
     echo_success(f"Installed vi {real_version}")
