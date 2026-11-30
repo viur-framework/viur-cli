@@ -66,9 +66,9 @@ class Config(dict):
             echo_info(f"Project root is {os.getcwd()}")
 
         try:
-            f = open(self.FILENAME, "r")
-            self.path = os.getcwd()
-            self.update(json.loads(f.read()))
+            with open(self.FILENAME, "r") as f:
+                self.path = os.getcwd()
+                self.update(json.loads(f.read()))
 
         except FileNotFoundError:
             echo_fatal(f"Can't open {self.FILENAME} for reading")

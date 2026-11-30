@@ -300,3 +300,19 @@ def test_install_aborts_cleanly_when_download_fails(installer, monkeypatch, tmp_
     assert f"Unable to download https://x.invalid/{software}" in capsys.readouterr().out
     assert (tmp_path / "deploy" / "old" / "old.js").exists()
     assert _leftovers(tmp_path) == []
+
+
+def test_config_load_closes_the_file(conf, monkeypatch):
+    _write_project(conf)
+    opened = []
+
+    def tracking_open(*args, **kwargs):
+        opened.append(open(*args, **kwargs))
+        return opened[-1]
+
+    monkeypatch.setattr(conf, "open", tracking_open, raising=False)
+
+    conf.ProjectConfig()
+
+    assert [f.mode for f in opened] == ["r", "w"]
+    assert all(f.closed for f in opened)
