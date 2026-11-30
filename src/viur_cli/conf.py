@@ -95,6 +95,27 @@ class Config(dict):
 
 
 _DEPRECATED_INSTALL_COMMAND = re.compile(r"\bviur package install (admin|scriptor|vi)(?=\s|$)")
+_DEPRECATED_INSTALL_ALL_COMMAND = re.compile(r"viur\s+package\s+install\s+all(?:\s+latest(?:\s+(?P<profile>\S+))?)?")
+
+
+def _migrate_install_command(command: str) -> str:
+    """Translate a stored ``viur package install ...`` build command into the current command form.
+
+    ``viur package install <component>`` becomes ``viur <component> install``
+    wherever it occurs in the command. ``viur package install all`` becomes
+    ``viur admin install && viur scriptor install``, but only when it is the
+    whole command and names no version other than ``latest``: the old form
+    ignored the version, and two chained commands cannot be spliced into a
+    longer shell line without changing its meaning. Everything else is
+    returned unchanged.
+
+    :param command: The ``command`` of a build entry.
+    :return: The command to store.
+    """
+    if match := _DEPRECATED_INSTALL_ALL_COMMAND.fullmatch(command.strip()):
+        arguments = f" latest {profile}" if (profile := match["profile"]) else ""
+        return f"viur admin install{arguments} && viur scriptor install{arguments}"
+    return _DEPRECATED_INSTALL_COMMAND.sub(r"viur \1 install", command)
 
 
 class ProjectConfig(Config):
@@ -216,7 +237,7 @@ class ProjectConfig(Config):
             builds = profile.get("builds") if isinstance(profile, dict) else None
             for build in builds.values() if isinstance(builds, dict) else ():
                 if isinstance(build, dict) and isinstance(command := build.get("command"), str):
-                    build["command"] = _DEPRECATED_INSTALL_COMMAND.sub(r"viur \1 install", command)
+                    build["command"] = _migrate_install_command(command)
 
         if format_version_updated:
             response = click.prompt(

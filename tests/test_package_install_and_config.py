@@ -146,8 +146,7 @@ def test_migrate_rewrites_deprecated_install_commands(conf):
     assert {name: build["command"] for name, build in project["default"]["builds"].items()} == {
         "admin": "viur admin install",
         "scriptor": "viur scriptor install 1.2.3",
-        # no single-command replacement exists, so this stays as written
-        "all": "viur package install all",
+        "all": "viur admin install && viur scriptor install",
         "chained": "make && viur admin install",
         "fe": "build",
         "vi": "viur vi install",
@@ -506,3 +505,32 @@ def test_install_scriptor_rejects_unexpected_archive(package, monkeypatch, tmp_p
 
     assert "scriptor archive" in capsys.readouterr().out
     assert _files_below(tmp_path) == ["project/deploy/scriptor/index-old.js"]
+
+
+BOTH = "viur admin install && viur scriptor install"
+
+
+@pytest.mark.parametrize(
+    ("command", "migrated"),
+    [
+        ("viur package install all", BOTH),
+        ("viur package install all latest", BOTH),
+        (
+            "viur package install all latest staging",
+            "viur admin install latest staging && viur scriptor install latest staging",
+        ),
+        # the old form ignored the version; rewriting would silently drop what the user wrote
+        ("viur package install all 4.0.8", "viur package install all 4.0.8"),
+        ("viur package install all 4.0.8 staging", "viur package install all 4.0.8 staging"),
+        # splicing "a && b" into a longer shell command could change what it does
+        ("make || viur package install all", "make || viur package install all"),
+        ("viur package install all && make", "viur package install all && make"),
+        ("viur package update all", "viur package update all"),
+    ],
+)
+def test_migrate_rewrites_install_all(conf, command, migrated):
+    _write_project(conf, default={"builds": {"frontends": {"kind": "exec", "command": command}}})
+
+    conf.ProjectConfig()
+
+    assert _read_project()["default"]["builds"]["frontends"]["command"] == migrated
