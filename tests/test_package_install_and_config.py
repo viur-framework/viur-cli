@@ -6,6 +6,7 @@ Run: uv run --with pytest pytest tests
 import importlib
 import json
 import types
+import zipfile
 import urllib.request
 
 import pytest
@@ -169,3 +170,38 @@ def test_deprecated_package_command_still_installs(package, monkeypatch, args, i
     assert "will be removed in v4.0" in result.output
     assert f"Use '{hint}' instead" in result.output
     assert "v4.0" in package.package.help and "v3.2" not in package.package.help
+
+
+def _record_steps(monkeypatch, package):
+    """Replace the progress bar; collect the label shown for every step it iterates."""
+    labels = []
+
+    class Bar:
+        def __init__(self, steps, item_show_func, **kwargs):
+            self.steps, self.show = steps, item_show_func
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def __iter__(self):
+            for step in self.steps:
+                labels.append(self.show(step))
+                yield step
+
+    monkeypatch.setattr(package.click, "progressbar", Bar)
+    return labels
+
+
+def test_install_scriptor_labels_every_step(package, monkeypatch, capsys):
+    _use_config(monkeypatch, package)
+    monkeypatch.setattr(package, "get_version_info", lambda software, version: ("v1.2.3", "https://example.invalid/"))
+    monkeypatch.setattr(package, "urlretrieve", lambda url, path: zipfile.ZipFile(path, "w").close(), raising=False)
+    labels = _record_steps(monkeypatch, package)
+
+    package._install_scriptor("latest", target="scriptor", profile="default")
+
+    assert labels == ["downloading scriptor...", "clearing scriptor...", "extracting scriptor...", "success!"]
+    assert "Installed scriptor v1.2.3" in capsys.readouterr().out

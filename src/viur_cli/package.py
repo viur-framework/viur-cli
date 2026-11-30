@@ -251,9 +251,9 @@ def _install_scriptor(version, target, profile):
     def step_label(step: int) -> str:
         if step == 1:
             return "downloading scriptor..."
-        elif step == 1:
-            return "clearing scriptor..."
         elif step == 2:
+            return "clearing scriptor..."
+        elif step == 3:
             return "extracting scriptor..."
         elif step == 4:
             return "success!"
@@ -267,13 +267,15 @@ def _install_scriptor(version, target, profile):
                     if os.path.exists(scriptor_path):
                         shutil.rmtree(scriptor_path)
                 case 3:
+                    # The release archive carries its own `deploy/` tree (scriptor/, static/scriptor/,
+                    # static/font/, favicon.ico), so it is unpacked over the project root.
                     with zipfile.ZipFile(tmp_zip_file) as zip_f:
                         zip_f.extractall()
                 case 4:
                     tmp_zip_file.unlink()
                     bar.label = "updated successful"
 
-    echo_success(f"Installed admin {real_version}")
+    echo_success(f"Installed scriptor {real_version}")
 
 
 def _install_admin(version: str, target: str, profile: str = "default"):
