@@ -475,7 +475,7 @@ def deploy(action, profile, name, ext, yes, skip_checks: bool, database, additio
         if not skip_checks:
             from .local import do_checks
 
-            if not do_checks(dev=False):
+            if not do_checks(dev=False, profile=profile):
                 # --yes will not be implemented here because deploying security issues should be an explicit decission
                 if not click.confirm("The checks were not successful, do you want to continue?"):
                     return

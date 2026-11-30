@@ -174,11 +174,15 @@ def env(profile):
 
 
 @cli.command()
+@click.argument("profile", default="default")
 @click.option("--dev", "-d", is_flag=True, default=False)
-def check(dev):
-    """Audit Python (pip-audit) and npm/pnpm (npm/pnpm audit) dependencies for known vulnerabilities."""
+def check(profile, dev):
+    """Audit Python (pip-audit) and npm/pnpm (npm/pnpm audit) dependencies for known vulnerabilities.
 
-    if do_checks(dev):
+    The builds to audit are taken from PROFILE.
+    """
+
+    if do_checks(dev, profile=profile):
         utils.echo_info("\U00002714 No vulnerabilities found.")
 
 
@@ -232,20 +236,20 @@ def _pnpm_audit_is_reliable() -> bool:
     return version >= (12, 22, 0) or (11, 28, 13) <= version < (12, 0, 0)
 
 
-def do_checks(dev=True):
+def do_checks(dev: bool = True, profile: str = "default") -> bool:
     """Run Python (pip-audit) and npm/pnpm (npm/pnpm audit) vulnerability scans.
 
-    Args:
-        dev: Reserved for future filtering between dev/prod-only deps.
-            Currently unused but kept on the signature for caller
-            compatibility.
+    The npm/pnpm scan covers the builds of ``profile``; a build with an
+    ``audit`` key runs that shell command instead of the built-in audit and
+    fails the check on any non-zero exit.
 
-    Returns:
-        ``True`` when no vulnerabilities were found across either scan,
+    :param dev: Reserved for future filtering between dev/prod-only deps.
+        Currently unused but kept on the signature for caller compatibility.
+    :param profile: Profile key from ``project.json`` whose builds are
+        audited.
+    :return: ``True`` when no vulnerabilities were found across either scan,
         ``False`` if at least one was reported or an npm/pnpm build could
-        not be audited (tool missing, pnpm too old, audit failed). A build
-        with an ``audit`` key runs that shell command instead of the
-        built-in audit and fails the check on any non-zero exit. pip-audit
+        not be audited (tool missing, pnpm too old, audit failed). pip-audit
         failures are printed but do not flip the return value to ``False``.
     """
     has_vulnerabilities = False
@@ -295,7 +299,7 @@ def do_checks(dev=True):
         click.echo("=" * 60)
         return not has_vulnerabilities
 
-    conf = config.get_profile("default")
+    conf = config.get_profile(profile)
     builds = conf.get("builds", {})
     sources_folder = conf.get("sources_folder", "./sources")
 

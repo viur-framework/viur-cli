@@ -1,0 +1,126 @@
+"""Tests for the audit gate behind `viur check` and `viur cloud deploy app`.
+
+Run: uv run --with pytest pytest tests
+"""
+
+import importlib
+import json
+import types
+
+import pytest
+from click.testing import CliRunner
+
+CLEAN_NPM_REPORT = {
+    "vulnerabilities": {},
+    "metadata": {
+        "vulnerabilities": {"info": 0, "low": 0, "moderate": 0, "high": 0, "critical": 0, "total": 0},
+        "dependencies": {"total": 5},
+    },
+}
+PROFILES = {
+    "default": {"sources_folder": "./sources", "builds": {"web": {"kind": "npm", "source": "web"}}},
+    "live": {
+        "sources_folder": "./live-sources",
+        "builds": {
+            "shop": {"kind": "npm", "source": "shop"},
+            "docs": {"kind": "exec", "command": "make", "audit": "make audit"},
+        },
+    },
+}
+
+
+class FakeConfig(dict):
+    """Stand-in for ``ProjectConfig`` that records which profiles were requested."""
+
+    def __init__(self, profiles):
+        super().__init__(profiles, format="2.0.0")
+        self.requested = []
+
+    def get_profile(self, profile):
+        self.requested.append(profile)
+        return self[profile]
+
+
+@pytest.fixture
+def mods(tmp_path, monkeypatch):
+    # viur_cli.conf writes config files into the cwd on import - keep them out of the repo.
+    monkeypatch.chdir(tmp_path)
+    return types.SimpleNamespace(
+        cloud=importlib.import_module("viur_cli.cloud"),
+        local=importlib.import_module("viur_cli.local"),
+    )
+
+
+def _fake_audit(monkeypatch, local, profiles, pip_audit=None):
+    """Use the given profiles; npm reports clean, shell audits exit 0.
+
+    ``pip_audit`` replaces the pip-audit call: an exception instance is raised,
+    a ``(returncode, stdout)`` tuple is returned as its result. Default is a clean report.
+    """
+    config = FakeConfig(profiles)
+    monkeypatch.setattr(local, "config", config)
+    monkeypatch.setattr(local.shutil, "which", lambda tool: True)
+    calls = []
+
+    def run(cmd, **kwargs):
+        calls.append((cmd, kwargs.get("cwd")))
+        if isinstance(cmd, str):
+            return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+        if cmd[0] == "uvx":
+            if isinstance(pip_audit, Exception):
+                raise pip_audit
+            returncode, stdout = pip_audit or (0, json.dumps({"dependencies": []}))
+            return types.SimpleNamespace(returncode=returncode, stdout=stdout, stderr="")
+        return types.SimpleNamespace(returncode=0, stdout=json.dumps(CLEAN_NPM_REPORT), stderr="")
+
+    monkeypatch.setattr(local.subprocess, "run", run)
+    return config, calls
+
+
+def test_do_checks_audits_the_given_profile(mods, monkeypatch):
+    config, calls = _fake_audit(monkeypatch, mods.local, PROFILES)
+
+    assert mods.local.do_checks(dev=False, profile="live") is True
+
+    assert config.requested == ["live"]
+    assert (["npm", "audit", "--json"], "./live-sources/shop") in calls
+    assert ("make audit", None) in calls
+    assert (["npm", "audit", "--json"], "./sources/web") not in calls
+
+
+def test_do_checks_defaults_to_the_default_profile(mods, monkeypatch):
+    config, calls = _fake_audit(monkeypatch, mods.local, PROFILES)
+
+    assert mods.local.do_checks(dev=False) is True
+
+    assert config.requested == ["default"]
+    assert (["npm", "audit", "--json"], "./sources/web") in calls
+
+
+@pytest.mark.parametrize(("args", "profile"), [([], "default"), (["live"], "live"), (["live", "--dev"], "live")])
+def test_check_command_takes_a_profile(mods, monkeypatch, args, profile):
+    config, _ = _fake_audit(monkeypatch, mods.local, PROFILES)
+
+    result = CliRunner().invoke(mods.local.check, args)
+
+    assert result.exit_code == 0, result.output
+    assert config.requested == [profile]
+
+
+def test_deploy_app_checks_the_deployed_profile(mods, monkeypatch):
+    seen = []
+    monkeypatch.setattr(mods.cloud, "config", FakeConfig(PROFILES))
+    monkeypatch.setattr(mods.local, "do_checks", lambda *args, **kwargs: seen.append((args, kwargs)) or False)
+
+    def no_subprocess(*args, **kwargs):
+        raise AssertionError(f"unexpected subprocess call: {args}")
+
+    for name in ("run", "check_output", "check_call", "call", "Popen"):
+        monkeypatch.setattr(mods.cloud.subprocess, name, no_subprocess)
+    monkeypatch.setattr(mods.cloud.os, "system", no_subprocess)
+
+    # Declining the prompt ends the deploy before anything reaches gcloud.
+    result = CliRunner().invoke(mods.cloud.deploy, ["app", "live"], input="n\n")
+
+    assert result.exit_code == 0, result.output
+    assert seen == [((), {"dev": False, "profile": "live"})]
