@@ -324,7 +324,8 @@ def test_config_load_closes_the_file(conf, monkeypatch):
 
     conf.ProjectConfig()
 
-    assert [f.mode for f in opened] == ["r", "w"]
+    # read by load(), read again by migrate() to compare, written because migrate() added "builds"
+    assert [f.mode for f in opened] == ["r", "r", "w"]
     assert all(f.closed for f in opened)
 
 
@@ -660,3 +661,59 @@ def test_get_version_info_writes_profile_into_new_profile_command(package, monke
 
     assert config["staging"]["builds"]["scriptor"] == {"kind": "exec", "command": command, "version": "4.0.8"}
     assert config["default"]["builds"] == {}
+
+
+def test_migrate_leaves_an_up_to_date_project_file_alone(conf):
+    _write_project(conf, default={"application_name": "app", "builds": {"fe": {"kind": "npm", "command": "build"}}})
+    stored = pathlib.Path("project.json").read_bytes()
+    saves = []
+    original_save = conf.ProjectConfig.save
+
+    class Counting(conf.ProjectConfig):
+        def save(self):
+            saves.append(1)
+            original_save(self)
+
+    config = Counting()
+
+    assert config["default"]["application_name"] == "app"
+    assert saves == []
+    assert pathlib.Path("project.json").read_bytes() == stored
+
+
+@pytest.mark.parametrize("answer", ["yes", "no", "keep"])
+def test_migrate_saves_a_format_upgrade_after_the_prompt(conf, monkeypatch, answer):
+    builds = {name: {"kind": "exec", "command": f"viur {name} install"} for name in ("admin", "vi")}
+    _write_project(conf, format="1.1.1", default={"builds": builds})
+    monkeypatch.setattr(conf.click, "prompt", lambda **kwargs: answer)
+
+    conf.ProjectConfig()
+
+    project = _read_project()
+    assert project["format"] == "2.0.0"
+    assert sorted(project["default"]["builds"]) == {"yes": ["admin"], "no": ["vi"], "keep": ["admin", "vi"]}[answer]
+
+
+def test_migrate_saves_the_new_cli_version(conf, monkeypatch):
+    _write_project(conf, **{"cli-version": "0.0.1"}, default={"builds": {}})
+    shown = []
+    monkeypatch.setattr(conf, "print_changelog_from_github", lambda user, repo, last: shown.append(last))
+
+    conf.ProjectConfig()
+
+    assert shown == ["0.0.1"]
+    assert _read_project()["cli-version"] == conf.cli_version
+
+
+@pytest.mark.parametrize("missing", ["format", "builds"])
+def test_migrate_saves_keys_it_had_to_add(conf, missing):
+    content = {"cli-version": conf.cli_version, "format": "2.0.0", "default": {"builds": {}}}
+    content.pop(missing, None)
+    content["default"].pop(missing, None)
+    pathlib.Path("project.json").write_text(json.dumps(content))
+
+    conf.ProjectConfig()
+
+    project = _read_project()
+    assert project["format"] == "2.0.0"
+    assert project["default"]["builds"] == {}

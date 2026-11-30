@@ -253,7 +253,12 @@ class ProjectConfig(Config):
                 self["default"]["builds"].pop("admin", None)
                 echo_info("You are using the Vi Administration")
 
-        self.save()
+        # Compared with the file, not with the state at the start of migrate(): keys the file lacks count too.
+        with open(self.FILENAME, "r") as f:
+            stored = json.load(f)
+
+        if self != stored:
+            self.save()
 
 
 def print_changelog_from_github(user, repo, last_version):
