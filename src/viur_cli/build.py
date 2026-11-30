@@ -91,7 +91,7 @@ def _clean(conf, name, build_cfg):
                 utils.echo_info(f"  - dropping {target_dir}")
                 utils.rmdir(target_dir)
 
-            # todo: Later, call "npm run clean" or a similar command when it exists
+            # todo: Later, call "npm run clean" / "pnpm run clean" or a similar command when it exists
             node_modules = os.path.join(conf["sources_folder"], build_cfg.get("source") or "", "node_modules")
             utils.echo_info(f"  - dropping {node_modules}")
             utils.rmdir(node_modules)
@@ -110,7 +110,7 @@ def _clean(conf, name, build_cfg):
 
 @cli.group()
 def build():
-    """Build deploy artifacts (npm bundles, exec build steps) for a ViUR project."""
+    """Build deploy artifacts (npm and pnpm bundles, exec build steps) for a ViUR project."""
 
 
 @build.command(context_settings={"ignore_unknown_options": True})
