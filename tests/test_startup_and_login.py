@@ -128,8 +128,8 @@ def _redirect_target(url):
     return urllib.parse.parse_qs(urllib.parse.urlsplit(url).query)["redirect_to"][0]
 
 
-def _deliver_cookie(target):
-    query = urllib.parse.urlencode({"cookie": "viur_cookie_test=abc123; Path=/; HttpOnly", "app": "test"})
+def _deliver_cookie(target, cookie="viur_cookie_test=abc123; Path=/; HttpOnly"):
+    query = urllib.parse.urlencode({"cookie": cookie, "app": "test"})
     # No proxy: the callback must be reached directly on this machine.
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     with opener.open(f"{target}?{query}", timeout=5) as response:
@@ -198,3 +198,14 @@ def test_login_reports_unusable_ports_without_traceback(login, monkeypatch, caps
     out = capsys.readouterr().out
     assert "ERROR" in out
     assert str(login.PORT) in out
+
+
+def test_login_keeps_equal_signs_in_the_cookie_value(login, monkeypatch):
+    monkeypatch.setattr(login, "PORT", _free_port())
+
+    servers, result, url = _start_login(login, monkeypatch)
+    assert _deliver_cookie(_redirect_target(url), "viur_cookie_test=YWJjZA==; Path=/; HttpOnly") == 200
+    result["thread"].join(timeout=5)
+
+    assert result.get("value") is True
+    assert login.scriptor_config["cookies"] == {"viur_cookie_test": "YWJjZA=="}

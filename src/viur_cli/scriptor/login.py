@@ -74,7 +74,7 @@ def ensure_login(
         httpd.handle_request()  # serve one request, then exit
 
         cookie_str: str = callback_app.cookie.get()
-        key, value = cookie_str.split(";", 1)[0].split("=")
+        key, value = cookie_str.split(";", 1)[0].split("=", 1)
         scriptor_config.get("cookies", {})[key] = value
         scriptor_config.save()
 
