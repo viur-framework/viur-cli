@@ -3,6 +3,7 @@
 import click
 import os
 import shlex
+from pathlib import Path
 from .conf import config
 from .cli import cli
 from . import utils
@@ -62,7 +63,9 @@ def _clean(conf, name, build_cfg):
 
             * ``target`` (npm/pnpm only) — deleted under
               ``conf['distribution_folder']``; must be a plain folder
-              name, anything else aborts
+              name, anything else aborts. Also aborts if the
+              distribution folder is the working directory or if the
+              target is, or contains, ``conf['sources_folder']``
             * ``source`` (npm/pnpm only) — its ``node_modules`` is dropped;
               defaults to the sources folder itself
             * ``clean`` (any kind) — explicit shell command run after
@@ -78,7 +81,13 @@ def _clean(conf, name, build_cfg):
             if target_dir := build_cfg.get("target"):
                 if not utils.is_plain_folder_name(target_dir):
                     utils.echo_fatal(f"builds.{name}.target must be a plain folder name, got {target_dir!r}")
+                # A plain name below the project directory itself could be any project folder.
+                if Path(conf["distribution_folder"]).resolve() == Path.cwd().resolve():
+                    utils.echo_fatal(f"distribution_folder must not be the project directory, won't drop {name}")
                 target_dir = os.path.join(conf["distribution_folder"], target_dir)
+                sources_dir = Path(conf["sources_folder"]).resolve()
+                if Path(target_dir).resolve() in (sources_dir, *sources_dir.parents):
+                    utils.echo_fatal(f"builds.{name}.target holds the sources folder, won't remove {target_dir!r}")
                 utils.echo_info(f"  - dropping {target_dir}")
                 utils.rmdir(target_dir)
 

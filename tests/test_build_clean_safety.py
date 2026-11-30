@@ -267,3 +267,65 @@ def test_build_does_not_run_shell_code_from_source(mods, project, tool_log, sour
     assert not list(project.parent.rglob("INJECTED"))
     assert not tool_log.exists()
     _assert_untouched(project)
+
+
+@pytest.mark.parametrize("distribution_folder", [".", "./", "", "deploy/..", "ABSOLUTE", "LINK"])
+@pytest.mark.parametrize("target", ["sources", "deploy", "missing"])
+def test_clean_refuses_distribution_folder_that_is_cwd(mods, project, capsys, distribution_folder, target):
+    if distribution_folder == "ABSOLUTE":
+        distribution_folder = str(project)
+    elif distribution_folder == "LINK":
+        (project / "dist").symlink_to(project, target_is_directory=True)
+        distribution_folder = "dist"
+    conf = {**_profile(), "distribution_folder": distribution_folder}
+
+    with pytest.raises(SystemExit):
+        mods.build._clean(conf, "fe", {"kind": "npm", "source": "fe", "target": target})
+
+    assert "distribution_folder must not be the project directory" in capsys.readouterr().out
+    _assert_untouched(project)
+
+
+@pytest.mark.parametrize(
+    ("distribution_folder", "sources_folder"),
+    [
+        ("./pkg", "./pkg/vi"),  # target is the sources folder
+        ("pkg", "pkg/vi/"),
+        ("./pkg", "./pkg/vi/src"),  # target contains the sources folder
+        ("./pkg", "./pkg/other/../vi/src"),
+        ("./pkg", "LINK"),  # sources folder reached through a symlink
+    ],
+)
+def test_clean_refuses_target_holding_the_sources_folder(mods, project, capsys, distribution_folder, sources_folder):
+    (project / "pkg" / "vi" / "src" / "fe" / "node_modules").mkdir(parents=True)
+    (project / "pkg" / "vi" / "src" / "main.js").write_text("code")
+    (project / "pkg" / "other").mkdir()
+    if sources_folder == "LINK":
+        (project / "src").symlink_to(project / "pkg" / "vi" / "src", target_is_directory=True)
+        sources_folder = "./src"
+    conf = {**_profile(), "distribution_folder": distribution_folder, "sources_folder": sources_folder}
+
+    with pytest.raises(SystemExit):
+        mods.build._clean(conf, "fe", {"kind": "npm", "source": "fe", "target": "vi"})
+
+    assert "builds.fe.target" in capsys.readouterr().out
+    assert (project / "pkg" / "vi" / "src" / "main.js").is_file()
+    assert (project / "pkg" / "vi" / "src" / "fe" / "node_modules").is_dir()
+    _assert_untouched(project)
+
+
+@pytest.mark.parametrize("distribution_folder", ["./deploy", "deploy", "deploy/", "ABSOLUTE"])
+@pytest.mark.parametrize("sources_folder", ["./sources", "sources", ".", ""])
+def test_clean_accepts_regular_folders(mods, project, distribution_folder, sources_folder):
+    if distribution_folder == "ABSOLUTE":
+        distribution_folder = str(project / "deploy")
+    (project / "fe" / "node_modules").mkdir(parents=True)
+    conf = {**_profile(), "distribution_folder": distribution_folder, "sources_folder": sources_folder}
+
+    mods.build._clean(conf, "fe", {"kind": "npm", "source": "fe", "target": "vi"})
+
+    assert not (project / "deploy" / "vi").exists()
+    assert not (project / (sources_folder or ".") / "fe" / "node_modules").exists()
+    assert (project / "deploy").is_dir()
+    assert (project / "sources" / "fe").is_dir()
+    assert (project / "project.json").is_file()
