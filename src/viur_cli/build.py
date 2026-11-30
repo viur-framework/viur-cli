@@ -57,7 +57,8 @@ def _clean(conf, name, build_cfg):
         build_cfg: The build entry. Recognized keys:
 
             * ``target`` (npm/pnpm only) — deleted under
-              ``conf['distribution_folder']``
+              ``conf['distribution_folder']``; must be a plain folder
+              name, anything else aborts
             * ``source`` (npm/pnpm only) — its ``node_modules`` is dropped
             * ``clean`` (any kind) — explicit shell command run after
               the kind-specific cleanup
@@ -70,6 +71,8 @@ def _clean(conf, name, build_cfg):
         # for npm, drop the target folder and node_modules (npm)
         case "npm" | "pnpm":
             if target_dir := build_cfg.get("target"):
+                if not utils.is_plain_folder_name(target_dir):
+                    utils.echo_fatal(f"builds.{name}.target must be a plain folder name, got {target_dir!r}")
                 target_dir = os.path.join(conf["distribution_folder"], target_dir)
                 utils.echo_info(f"  - dropping {target_dir}")
                 utils.rmdir(target_dir)

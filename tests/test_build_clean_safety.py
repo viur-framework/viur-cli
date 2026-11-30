@@ -109,3 +109,54 @@ def test_rmdir_removes_folder_below_cwd(mods, project):
     assert (project / "deploy").is_dir()
     assert (project / "sources" / "fe").is_dir()
     assert (project / "project.json").is_file()
+
+
+@pytest.mark.parametrize("kind", ["npm", "pnpm"])
+@pytest.mark.parametrize("target", [".", "..", "../sources", "vi/..", "vi/sub", "vi/", "/vi", ["vi"]])
+def test_clean_refuses_target_that_is_no_plain_name(mods, project, capsys, kind, target):
+    with pytest.raises(SystemExit):
+        mods.build._clean(_profile(), "fe", {"kind": kind, "source": "fe", "target": target})
+
+    assert "builds.fe.target must be a plain folder name" in capsys.readouterr().out
+    _assert_untouched(project)
+
+
+def test_clean_refuses_absolute_target_outside_cwd(mods, project, capsys):
+    target = str(project.parent / "outside" / "sub")
+
+    with pytest.raises(SystemExit):
+        mods.build._clean(_profile(), "fe", {"kind": "npm", "source": "fe", "target": target})
+
+    assert "builds.fe.target must be a plain folder name" in capsys.readouterr().out
+    _assert_untouched(project)
+
+
+@pytest.mark.parametrize("kind", ["npm", "pnpm"])
+def test_clean_drops_plain_target_and_node_modules(mods, project, kind):
+    mods.build._clean(_profile(), "fe", {"kind": kind, "source": "fe", "target": "vi"})
+
+    assert not (project / "deploy" / "vi").exists()
+    assert not (project / "sources" / "fe" / "node_modules").exists()
+    assert (project / "deploy").is_dir()
+    assert (project / "sources" / "fe").is_dir()
+    assert (project / "sources" / "node_modules" / "pkg").is_dir()
+
+
+@pytest.mark.parametrize(
+    ("name", "plain"),
+    [
+        ("vi", True),
+        ("my-admin_2", True),
+        ("", False),
+        (".", False),
+        ("..", False),
+        ("a/b", False),
+        ("a/", False),
+        ("/a", False),
+        ("../a", False),
+        (None, False),
+        (["a"], False),
+    ],
+)
+def test_is_plain_folder_name(mods, name, plain):
+    assert mods.utils.is_plain_folder_name(name) is plain

@@ -30,6 +30,19 @@ def rmdir(dir):
         pass
 
 
+def is_plain_folder_name(name: typing.Any) -> bool:
+    """Tell whether a config value names a single folder and nothing else.
+
+    Use it for config values that end up in :func:`rmdir`: only a
+    non-empty string without any path separator passes, ``.`` and
+    ``..`` do not. Whether the folder exists is not checked.
+
+    :param name: The config value to check, of any type.
+    :return: ``True`` if ``name`` is a plain folder name.
+    """
+    return isinstance(name, str) and bool(name) and name not in (".", "..") and Path(name).name == name
+
+
 def system(cmd):
     """Run a shell command and abort viur-cli on non-zero exit.
 
