@@ -38,9 +38,12 @@ def get_version_info(software: str, version: str) -> tuple[str, str]:
     """
     repo, download_name = REPOS[software]
 
-    if version[0] == "v":
+    if version.startswith("v"):
         echo_info('Version should be provided without a leading "v"!')
         version = version[1:]  # normalize it!
+
+    if not version:
+        echo_fatal(f"The {software} version must not be empty")
 
     if version == "latest":
         url = f"https://api.github.com/repos/{repo}/releases/latest"

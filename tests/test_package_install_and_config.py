@@ -70,3 +70,15 @@ def test_get_version_info_saves_only_a_changed_version(package, monkeypatch):
 
     assert config["default"]["builds"]["admin"]["version"] == "4.0.9"
     assert config.saves == 1
+
+
+@pytest.mark.parametrize("version", ["", "v"])
+def test_get_version_info_rejects_empty_version(package, monkeypatch, capsys, version):
+    config = _use_config(monkeypatch, package)
+    _fake_release(monkeypatch, package, "v4.0.8")
+
+    with pytest.raises(SystemExit):
+        package.get_version_info("admin", version)
+
+    assert "version must not be empty" in capsys.readouterr().out
+    assert config.saves == 0
