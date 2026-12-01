@@ -135,6 +135,12 @@ The reference is generated from the code and lives at
 Every command that reads the configuration takes a profile as its last
 positional argument and defaults to `default`.
 
+`viur cloud deploy app` aborts when a value in an `appyaml_substitution` object
+is not a string (quote numbers in `project.json`), and when `appyaml` names
+another file while the deploy folder still contains an `app.yaml`. An `app.yaml`
+that an interrupted deploy left hidden as `.app.yaml` is restored by the next
+`viur cloud deploy app`.
+
 `viur package <install|update> <admin|vi|scriptor|all>` still works but prints a
 deprecation warning and is removed in v4.0. `viur admin install` and its
 siblings replace it.
