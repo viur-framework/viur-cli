@@ -51,6 +51,8 @@ Die alten `viur package install <kind>` / `viur package update <kind>` Aufrufe b
 
 In Skripten / `mise.toml`-Tasks / CI-Pipelines die alten Aufrufe finden und ersetzen reicht.
 
+Ein Build-Kommando `viur package install all` in der `project.json` stellt die CLI beim Laden selbst auf `viur admin install && viur scriptor install` um. Ausgenommen sind Einträge mit einer expliziten Version außer `latest` und solche, in denen der Aufruf Teil eines längeren Shell-Kommandos ist: die bleiben stehen und müssen von Hand umgestellt werden.
+
 ## Security-Hinweise (was sich intern geändert hat)
 
 v3 hat alle `os.system`- und `shell=True`-Aufrufe mit User-Input durch saubere argv-Listen ersetzt. **Für End-User unsichtbar**, aber relevant für CI-Sicherheit:
