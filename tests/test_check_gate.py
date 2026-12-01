@@ -271,12 +271,24 @@ def _fake_deploy(monkeypatch, mods, check_passes):
         mods.local, "do_checks", lambda *args, **kwargs: calls.append(("do_checks", args, kwargs)) or check_passes
     )
 
-    def gcloud(*args, **kwargs):
-        calls.append(("subprocess", args, kwargs))
+    def gcloud(result):
+        def record(*args, **kwargs):
+            calls.append(("subprocess", args, kwargs))
+            return result(args[0]) if callable(result) else result
 
-    for name in ("run", "check_output", "check_call", "call", "Popen"):
-        monkeypatch.setattr(mods.cloud.subprocess, name, gcloud)
-    monkeypatch.setattr(mods.cloud.os, "system", gcloud)
+        return record
+
+    # Each entry point answers like the real one does for a command that succeeded.
+    monkeypatch.setattr(mods.cloud.subprocess, "run", gcloud(lambda argv: subprocess.CompletedProcess(argv, 0, "", "")))
+    monkeypatch.setattr(mods.cloud.subprocess, "check_output", gcloud(b""))
+    monkeypatch.setattr(mods.cloud.subprocess, "check_call", gcloud(0))
+    monkeypatch.setattr(mods.cloud.subprocess, "call", gcloud(0))
+    monkeypatch.setattr(mods.cloud.os, "system", gcloud(0))
+
+    def no_popen(*args, **kwargs):
+        raise AssertionError(f"unexpected subprocess.Popen call: {args}")
+
+    monkeypatch.setattr(mods.cloud.subprocess, "Popen", no_popen)
     return calls
 
 
