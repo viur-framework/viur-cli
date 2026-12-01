@@ -472,6 +472,9 @@ def deploy(action, profile, name, ext, yes, skip_checks: bool, database, additio
         return
 
     if action == "app":
+        # rebuild requirements.txt
+        create_req(yes, profile, confirm_value=False)
+
         if not skip_checks:
             from .local import do_checks
 
@@ -489,9 +492,6 @@ def deploy(action, profile, name, ext, yes, skip_checks: bool, database, additio
 
         if ext:
             version += f"-{ext}"
-
-        # rebuild requirements.txt
-        create_req(yes, profile, confirm_value=False)
 
         app_yaml = Path(conf["distribution_folder"]) / conf.get("appyaml", "app.yaml")
         app_yaml_tmp = app_yaml_hidden = None

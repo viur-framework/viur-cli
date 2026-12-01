@@ -119,6 +119,7 @@ def test_deploy_app_checks_the_deployed_profile(mods, monkeypatch):
     seen = []
     monkeypatch.setattr(mods.cloud, "config", FakeConfig(PROFILES))
     monkeypatch.setattr(mods.local, "do_checks", lambda *args, **kwargs: seen.append((args, kwargs)) or False)
+    monkeypatch.setattr(mods.cloud, "create_req", lambda *args, **kwargs: None)
 
     def no_subprocess(*args, **kwargs):
         raise AssertionError(f"unexpected subprocess call: {args}")
@@ -258,3 +259,66 @@ def test_env_names_every_missing_tool(mods, monkeypatch):
     for tool in ("git", "python3", "python", "pyenv", "npm", "node", "gcloud"):
         assert f"\U0000274c {tool}" in lines
     assert "\U0000274c" not in lines
+
+
+def _fake_deploy(monkeypatch, mods, check_passes):
+    """Record the calls `cloud deploy` makes to ``create_req``, ``do_checks`` and any subprocess."""
+    calls = []
+    live = PROFILES["live"] | {"version": "v1", "application_name": "demo"}
+    monkeypatch.setattr(mods.cloud, "config", FakeConfig(PROFILES | {"live": live}))
+    monkeypatch.setattr(mods.cloud, "create_req", lambda *args, **kwargs: calls.append(("create_req", args, kwargs)))
+    monkeypatch.setattr(
+        mods.local, "do_checks", lambda *args, **kwargs: calls.append(("do_checks", args, kwargs)) or check_passes
+    )
+
+    def gcloud(*args, **kwargs):
+        calls.append(("subprocess", args, kwargs))
+
+    for name in ("run", "check_output", "check_call", "call", "Popen"):
+        monkeypatch.setattr(mods.cloud.subprocess, name, gcloud)
+    monkeypatch.setattr(mods.cloud.os, "system", gcloud)
+    return calls
+
+
+CREATE_REQ = ("create_req", (False, "live"), {"confirm_value": False})
+DO_CHECKS = ("do_checks", (), {"dev": False, "profile": "live"})
+
+
+def test_deploy_regenerates_requirements_before_the_checks(mods, monkeypatch):
+    calls = _fake_deploy(monkeypatch, mods, check_passes=False)
+
+    # Declining the prompt ends the deploy before anything reaches gcloud.
+    result = CliRunner().invoke(mods.cloud.deploy, ["app", "live"], input="n\n")
+
+    assert result.exit_code == 0, result.output
+    assert calls == [CREATE_REQ, DO_CHECKS]
+
+
+def test_deploy_passes_yes_to_the_requirements_step(mods, monkeypatch):
+    calls = _fake_deploy(monkeypatch, mods, check_passes=False)
+
+    CliRunner().invoke(mods.cloud.deploy, ["app", "live", "--yes"], input="n\n")
+
+    assert calls == [("create_req", (True, "live"), {"confirm_value": False}), DO_CHECKS]
+
+
+def test_deploy_with_skip_checks_still_regenerates_requirements(mods, monkeypatch):
+    calls = _fake_deploy(monkeypatch, mods, check_passes=False)
+
+    result = CliRunner().invoke(mods.cloud.deploy, ["app", "live", "--skip_checks"])
+
+    assert result.exception is None, result.exception
+    assert [name for name, _, _ in calls] == ["create_req", "subprocess"]
+    assert calls[0] == CREATE_REQ
+
+
+def test_deploy_reaches_gcloud_only_after_both_steps(mods, monkeypatch):
+    calls = _fake_deploy(monkeypatch, mods, check_passes=True)
+
+    result = CliRunner().invoke(mods.cloud.deploy, ["app", "live"])
+
+    assert result.exception is None, result.exception
+    assert calls[:2] == [CREATE_REQ, DO_CHECKS]
+    ((name, (argv,), _),) = calls[2:]
+    assert name == "subprocess"
+    assert argv[:3] == ["gcloud", "app", "deploy"]
