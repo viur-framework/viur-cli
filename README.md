@@ -225,9 +225,10 @@ bundle entry is recorded by the install command and used by `update`.
 it removes beforehand.
 
 The install commands look the release up at the GitHub API. If the API is rate
-limited or unreachable, the install proceeds unverified with a warning and
-records no `version` in `project.json`; a release GitHub does not know aborts
-the install.
+limited or unreachable, the install proceeds unverified with a warning. A
+version given on the command line is recorded in `project.json` once its
+download succeeded, `latest` records no `version`; a release GitHub does not
+know aborts the install.
 
 For `npm` and `pnpm` entries, `viur build clean` also deletes the `target`
 folder below the deploy folder. `target` must be a plain folder name there - no
