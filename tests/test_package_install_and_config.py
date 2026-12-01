@@ -342,6 +342,24 @@ def _import_conf_in_subprocess(cwd, *flags):
     )
 
 
+def _run_in_subprocess(cwd, code, *args, flags=()):
+    """Run ``code`` with ``args`` in a fresh interpreter started in ``cwd``; any network access fails."""
+    dead_proxy = "http://127.0.0.1:9"
+    return subprocess.run(
+        [sys.executable, *flags, "-c", code, *args],
+        cwd=cwd,
+        env=os.environ | {"HTTP_PROXY": dead_proxy, "HTTPS_PROXY": dead_proxy, "NO_PROXY": ""},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+USE_CONFIG = "from viur_cli.conf import config; config.get_profile('default')"
+USE_SCRIPTOR_CONFIG = "from viur_cli.conf import scriptor_config; scriptor_config.get('base_url')"
+RUN_CLI = "import sys; from viur_cli.cli import main; sys.argv[0] = 'viur'; main()"
+
+
 def test_migrate_rejects_unknown_format(conf, capsys):
     _write_project(conf, format="9.9.9")
     before = _read_project()
@@ -357,7 +375,7 @@ def test_migrate_rejects_unknown_format_in_optimized_mode(conf, tmp_path):
     _write_project(conf, format="9.9.9")
     before = _read_project()
 
-    result = _import_conf_in_subprocess(tmp_path, "-O")
+    result = _run_in_subprocess(tmp_path, USE_CONFIG, flags=("-O",))
 
     assert result.returncode != 0
     assert "Invalid format version '9.9.9'" in result.stdout
@@ -727,10 +745,10 @@ def test_migrate_saves_keys_it_had_to_add(conf, missing):
     assert project["default"]["builds"] == {}
 
 
-def test_import_reports_invalid_json_in_project_file(conf, tmp_path):
+def test_config_use_reports_invalid_json_in_project_file(conf, tmp_path):
     pathlib.Path("project.json").write_text('{"default": {')
 
-    result = _import_conf_in_subprocess(tmp_path)
+    result = _run_in_subprocess(tmp_path, USE_CONFIG)
 
     assert result.returncode == 1
     assert "The configuration in project.json contains invalid JSON" in result.stdout
@@ -738,20 +756,22 @@ def test_import_reports_invalid_json_in_project_file(conf, tmp_path):
     assert pathlib.Path("project.json").read_text() == '{"default": {'
 
 
-def test_import_reports_invalid_json_in_scriptor_config(conf, tmp_path):
+def test_config_use_reports_invalid_json_in_scriptor_config(conf, tmp_path):
     _write_project(conf, default={"builds": {}})
     pathlib.Path("viur_scriptor_config.json").write_text("not json")
 
-    result = _import_conf_in_subprocess(tmp_path)
+    result = _run_in_subprocess(tmp_path, USE_SCRIPTOR_CONFIG)
 
     assert result.returncode == 1
     assert "The configuration in viur_scriptor_config.json contains invalid JSON" in result.stdout
+    # the project config itself is fine and stays usable
+    assert _run_in_subprocess(tmp_path, USE_CONFIG).returncode == 0
 
 
-def test_import_reports_unknown_format_without_traceback(conf, tmp_path):
+def test_config_use_reports_unknown_format_without_traceback(conf, tmp_path):
     _write_project(conf, format="9.9.9")
 
-    result = _import_conf_in_subprocess(tmp_path)
+    result = _run_in_subprocess(tmp_path, USE_CONFIG)
 
     assert result.returncode == 1
     assert "Invalid format version '9.9.9' in project.json" in result.stdout
@@ -855,3 +875,71 @@ def test_failed_fallback_download_keeps_old_installation(package, monkeypatch, t
     assert _files_below(tmp_path) == ["deploy/old/old.js"]
     assert config["default"]["builds"] == {}
     assert config.saves == 0
+
+
+BROKEN_PROJECT = '{"default": {'
+
+
+def test_import_with_a_broken_project_file_succeeds_quietly(conf, tmp_path):
+    pathlib.Path("project.json").write_text(BROKEN_PROJECT)
+
+    result = _import_conf_in_subprocess(tmp_path)
+
+    assert (result.returncode, result.stdout.strip(), result.stderr) == (0, str(tmp_path), "")
+    assert _files_below(tmp_path) == ["project.json"]
+    assert pathlib.Path("project.json").read_text() == BROKEN_PROJECT
+
+
+@pytest.mark.parametrize(
+    "use",
+    [
+        "config['default']",
+        "config['staging'] = {}",
+        "'default' in config",
+        "config.save()",
+        "list(config)",
+        "bool(config)",
+        "scriptor_config.get('cookies')",
+    ],
+)
+def test_every_use_of_a_broken_config_reports_the_reason(conf, tmp_path, use):
+    pathlib.Path("project.json").write_text(BROKEN_PROJECT)
+
+    result = _run_in_subprocess(tmp_path, f"from viur_cli.conf import config, scriptor_config; {use}")
+
+    assert result.returncode == 1
+    assert "The configuration in project.json contains invalid JSON" in result.stdout
+    assert "Traceback" not in result.stderr
+    assert pathlib.Path("project.json").read_text() == BROKEN_PROJECT
+
+
+@pytest.mark.parametrize(
+    ("args", "usage"),
+    [
+        (["--help"], "Usage: viur [OPTIONS] COMMAND [ARGS]..."),
+        (["project", "--help"], "Usage: viur project [OPTIONS]"),
+        (["build", "release", "--help"], "Usage: viur build release [OPTIONS]"),
+        (["admin", "install", "--help"], "Usage: viur admin install [OPTIONS]"),
+        (["script", "--help"], "Usage: viur script [OPTIONS]"),
+    ],
+)
+def test_help_works_with_a_broken_project_file(conf, tmp_path, args, usage):
+    pathlib.Path("project.json").write_text(BROKEN_PROJECT)
+
+    result = _run_in_subprocess(tmp_path, RUN_CLI, *args)
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert usage in result.stdout
+    assert "invalid JSON" not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("args", [["project", "list"], ["build", "release"], ["admin", "install"]])
+def test_command_with_a_broken_project_file_reports_the_reason(conf, tmp_path, args):
+    pathlib.Path("project.json").write_text(BROKEN_PROJECT)
+
+    result = _run_in_subprocess(tmp_path, RUN_CLI, *args)
+
+    assert result.returncode == 1
+    assert "The configuration in project.json contains invalid JSON" in result.stdout
+    assert "Traceback" not in result.stderr
+    assert _files_below(tmp_path) == ["project.json"]

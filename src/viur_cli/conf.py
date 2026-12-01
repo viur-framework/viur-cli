@@ -316,24 +316,60 @@ class ScriptorConfig(Config):
         super().__init__(**kwargs)
 
 
+class _UnusableConfig:
+    """Stand-in for a config whose file exists but could not be loaded.
+
+    Importing the module must not fail, so that the help of every command
+    stays reachable. Any use of the object - attribute, item or membership
+    access, iteration, truth test - prints what the loader reported and
+    exits with status 1.
+
+    :param reason: The output the loader produced before it gave up.
+    """
+
+    def __init__(self, reason: str):
+        self._reason = reason
+
+    def _abort(self, *args):
+        click.echo(self._reason, nl=False)
+        raise SystemExit(1)
+
+    __getattr__ = __getitem__ = __setitem__ = __delitem__ = __contains__ = __iter__ = __len__ = _abort
+
+
+def _load_config(factory):
+    """Create a config without letting it print or end the process.
+
+    :param factory: Callable returning the loaded config.
+    :return: The config, or an :class:`_UnusableConfig` if loading was fatal.
+    :raises ConfigNotFound: If there is no config file, i.e. no project.
+    """
+    output = _io.StringIO()
+    try:
+        with _contextlib.redirect_stderr(output), _contextlib.redirect_stdout(output):
+            return factory()
+    except ConfigNotFound:
+        raise
+    except SystemExit:
+        return _UnusableConfig(output.getvalue())
+
+
 # Create specific configs.
 # v3 transitional patch: both are loaded at import time. Outside a viur project
 # that must not fail or print anything, so the import also works for commands
 # that need no project (e.g. `viur --help`, `viur create`); `config` is None
-# then. A project file that exists but cannot be used is fatal, and the output
-# held back so far is shown. The proper fix (lazy / dataclass config) is
-# deferred to a later branch.
+# then. A project file that exists but cannot be used does not fail the import
+# either, it fails the first command that touches the config. The proper fix
+# (lazy / dataclass config) is deferred to a later branch.
 _cwd = os.getcwd()
-_output = _io.StringIO()
 try:
-    with _contextlib.redirect_stderr(_output), _contextlib.redirect_stdout(_output):
-        config = ProjectConfig()
-        scriptor_config = ScriptorConfig(path=config.path)
+    config = _load_config(ProjectConfig)
+    if isinstance(config, _UnusableConfig):
+        scriptor_config = config
+    else:
+        scriptor_config = _load_config(lambda: ScriptorConfig(path=config.path))
 except ConfigNotFound:
     # the lookup walked up to `/`; return to where the user called us (e.g. for `viur create`)
     os.chdir(_cwd)
     config = None
     scriptor_config = None
-except SystemExit:
-    click.echo(_output.getvalue(), nl=False)
-    raise
