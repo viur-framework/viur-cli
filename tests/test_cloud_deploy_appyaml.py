@@ -295,3 +295,22 @@ def test_misspelled_substitution_key_warns(cloud, monkeypatch, capsys, profile_k
     assert ("WARNING" in out) is warns
     assert ('"appyaml_substitition" is deprecated' in out) is warns
     assert ('"appyaml_substitution"' in out) is warns
+
+
+@pytest.mark.parametrize("profile_keys", [{}, {"appyaml_substitution": True}])
+@pytest.mark.parametrize("hidden", [False, True])
+def test_custom_appyaml_next_to_app_yaml_is_refused(cloud, monkeypatch, capsys, profile_keys, hidden):
+    deploy, seen = _prepare(monkeypatch, cloud, appyaml="app-dev.yaml", **profile_keys)
+    files = {"app-dev.yaml": APP_YAML, "app.yaml": "default"} | ({".app.yaml": "other"} if hidden else {})
+    for name, content in files.items():
+        Path("deploy", name).write_text(content)
+
+    with pytest.raises(SystemExit) as exit_info:
+        deploy()
+
+    assert exit_info.value.code == 1
+    out = capsys.readouterr().out
+    assert "deploy/app-dev.yaml" in out
+    assert "deploy/app.yaml" in out
+    assert seen == []
+    assert {path.name: path.read_text() for path in Path("deploy").iterdir()} == files

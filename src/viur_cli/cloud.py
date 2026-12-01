@@ -510,6 +510,14 @@ def deploy(action, profile, name, ext, yes, skip_checks: bool, database, additio
             echo_warning(f"Restoring {app_yaml} from {app_yaml_leftover}, left behind by an interrupted deploy")
             app_yaml_leftover.rename(app_yaml)
 
+        # gcloud takes an app.yaml inside the deploy folder and then ignores --appyaml.
+        app_yaml_default = Path(conf["distribution_folder"]) / "app.yaml"
+        if app_yaml.name != "app.yaml" and app_yaml_default.exists():
+            echo_fatal(
+                f"{app_yaml} is configured as appyaml, but gcloud would deploy with {app_yaml_default}. "
+                f"Remove or rename {app_yaml_default} for {app_yaml} to be used."
+            )
+
         if "appyaml_substitition" in conf:
             echo_warning('The config key "appyaml_substitition" is deprecated, rename it to "appyaml_substitution"')
 
