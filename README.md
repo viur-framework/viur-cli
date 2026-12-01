@@ -53,7 +53,7 @@ What comes with it:
 | What | What for |
 |---|---|
 | Python 3.11 or newer | the CLI itself |
-| [`uv`](https://docs.astral.sh/uv/) 0.9.15 or newer | installs the CLI and regenerates `deploy/requirements.txt` |
+| [`uv`](https://docs.astral.sh/uv/) 0.9.15 or newer | installs the CLI and regenerates `deploy/requirements.txt`; its `uvx` runs `pip-audit` in `viur check` |
 | [`gcloud`](https://cloud.google.com/sdk) | `viur run` (login check) and everything under `viur cloud` |
 | `git` | `viur create` and the `$(ref)` placeholder |
 | `npm` | builds of `kind: npm` and their audit in `viur check` |
