@@ -48,7 +48,6 @@ What comes with it:
   then uploads. When the check does not pass, the deploy asks for confirmation
   before it continues, also with `--yes`.
 
-
 ## Requirements
 
 | What | What for |
