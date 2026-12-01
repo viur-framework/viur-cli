@@ -50,7 +50,8 @@ def get_version_info(software: str, version: str, profile: str = "default") -> t
     When the lookup is impossible - the API cannot be reached or the
     request quota is used up - the release is not validated: a warning
     is printed, ``project.json`` stays untouched and the returned URL
-    points to the release as requested. Aborts via ``echo_fatal``,
+    points to the release as requested; the caller stores an explicitly
+    requested version once its download succeeded. Aborts via ``echo_fatal``,
     without touching ``project.json``, when GitHub answers with any
     other error (e.g. unknown release), with something unreadable, or
     describes a release that lacks the archive to download.
@@ -90,10 +91,7 @@ def get_version_info(software: str, version: str, profile: str = "default") -> t
         echo_fatal(f"Error while fetching version info from {url}: {e}")
 
     if unverifiable:
-        echo_warning(
-            f"Unable to verify the {software} version ({unverifiable}). "
-            f"Downloading {version} unverified, project.json stays unchanged."
-        )
+        echo_warning(f"Unable to verify the {software} version ({unverifiable}). Downloading {version} unverified.")
         if version == "latest":
             return None, f"https://github.com/{repo}/releases/latest/download/{download_name}"
         return None, f"https://github.com/{repo}/releases/download/v{version}/{download_name}"
@@ -114,26 +112,37 @@ def get_version_info(software: str, version: str, profile: str = "default") -> t
         echo_fatal(f"Release {real_version} of {repo} does not provide {download_name}")
 
     # It's a validated and real existing version, so save it the project.json if necessary!
+    _store_version(software, version_str, profile, pinned=version != "latest")
+
+    download_url = f"https://github.com/{repo}/releases/download/{real_version}/{download_name}"
+
+    return real_version, download_url
+
+
+def _store_version(software: str, version: str, profile: str, pinned: bool) -> None:
+    """Save the installed version of a component into ``project.json``.
+
+    :param software: The installed component.
+    :param version: The installed version, without a leading ``v``.
+    :param profile: Profile the installation is for.
+    :param pinned: Whether a newly created build entry reinstalls exactly this version.
+    """
     section = profile if "builds" in config[profile] else "default"
     builds = config[section]["builds"]
 
     if software not in builds:
-        arguments = [] if version == "latest" else [version_str]
+        arguments = [version] if pinned else []
         if section != "default":
             # the profile follows the version on the command line, so both have to be spelled out
-            arguments = [version_str if version != "latest" else "latest", profile]
+            arguments = [version if pinned else "latest", profile]
         builds[software] = {
             "kind": "exec",
             "command": " ".join([f"viur {software} install", *arguments]),
         }
 
-    if builds[software].get("version") != version_str:
-        builds[software]["version"] = version_str
+    if builds[software].get("version") != version:
+        builds[software]["version"] = version
         config.save()
-
-    download_url = f"https://github.com/{repo}/releases/download/{real_version}/{download_name}"
-
-    return real_version, download_url
 
 
 _DEPRECATION_REMOVED_IN = "v4.0"
@@ -327,14 +336,22 @@ def _scriptor_members(names: list[str]) -> list[str]:
     return members
 
 
-def _echo_installed(software: str, real_version: str | None) -> None:
+def _finish_install(software: str, real_version: str | None, version: str, profile: str) -> None:
     """Report a finished installation.
+
+    An explicitly requested version that could not be validated is saved
+    into ``project.json`` here, as its download proved the release exists.
 
     :param software: The installed component.
     :param real_version: The validated release, ``None`` if it could not be validated.
+    :param version: The version as requested.
+    :param profile: Profile the installation is for.
     """
     if real_version:
         echo_success(f"Installed {software} {real_version}")
+    elif (version := version.removeprefix("v")) != "latest":
+        _store_version(software, version, profile, pinned=True)
+        echo_success(f"Installed {software} v{version}; the release could not be verified")
     else:
         echo_success(f"Installed {software}; its version could not be verified")
 
@@ -394,7 +411,7 @@ def _install_scriptor(version, target, profile):
                 case 4:
                     bar.label = "updated successful"
 
-    _echo_installed("scriptor", real_version)
+    _finish_install("scriptor", real_version, version, profile)
 
 
 def _install_admin(version: str, target: str, profile: str = "default"):
@@ -444,7 +461,7 @@ def _install_admin(version: str, target: str, profile: str = "default"):
             elif element == 4:
                 bar.label = "updated successful"
 
-    _echo_installed("admin", real_version)
+    _finish_install("admin", real_version, version, profile)
 
 
 def _install_vi(version, target, profile):
@@ -495,4 +512,4 @@ def _install_vi(version, target, profile):
             elif element == 4:
                 bar.label = "updated successful"
 
-    _echo_installed("vi", real_version)
+    _finish_install("vi", real_version, version, profile)

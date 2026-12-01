@@ -853,6 +853,37 @@ def test_install_without_lookup_reports_unverified_version(
     assert config.saves == 0
 
 
+@pytest.mark.parametrize("version", ["4.0.8", "v4.0.8"])
+@pytest.mark.parametrize(
+    ("software", "member"),
+    [("admin", "index.html"), ("vi", "main.html"), ("scriptor", "deploy/scriptor/index.html")],
+)
+def test_install_without_lookup_stores_requested_version(package, monkeypatch, capsys, software, member, version):
+    config = _use_config(monkeypatch, package)
+    _fake_lookup(monkeypatch, package, UNVERIFIABLE_LOOKUPS["primary-limit"])
+    _fake_download(monkeypatch, _zip_bytes(member))
+
+    getattr(package, f"_install_{software}")(version, target="old", profile="default")
+
+    assert config["default"]["builds"] == {
+        software: {"kind": "exec", "command": f"viur {software} install 4.0.8", "version": "4.0.8"}
+    }
+    assert config.saves == 1
+    output = capsys.readouterr().out
+    assert f"Installed {software} v4.0.8" in output and "not be verified" in output
+
+
+def test_install_without_lookup_replaces_stored_version(package, monkeypatch):
+    config = _use_config(monkeypatch, package, {"admin": dict(ADMIN_BUILD)})
+    _fake_lookup(monkeypatch, package, UNVERIFIABLE_LOOKUPS["timeout"])
+    _fake_download(monkeypatch, _zip_bytes("index.html"))
+
+    package._install_admin("9.9.9", target="old", profile="default")
+
+    assert config["default"]["builds"] == {"admin": {**ADMIN_BUILD, "version": "9.9.9"}}
+    assert config.saves == 1
+
+
 @pytest.mark.parametrize("software", ["admin", "vi", "scriptor"])
 @pytest.mark.parametrize(
     ("payload", "error"),
