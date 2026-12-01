@@ -59,7 +59,8 @@ v3 hat alle `os.system`- und `shell=True`-Aufrufe mit User-Input durch saubere a
 - `viur run` benutzt für die gcloud-Auth-Abfrage jetzt die `requests`-Library statt einer Shell-`curl`-Pipe.
 - `viur check` wechselte vom (intern instabilen) `pysentry-rs` auf das von der PyPA gepflegte `pip-audit` (mit OSV-Datenbank).
 
-Wenn du in CI bisher `--skip_checks` gesetzt hattest weil der alte `pysentry`-Wrapper bei jedem Vuln gecrasht ist: das kannst du jetzt entfernen, der Check funktioniert.
+Wenn du in CI bisher `--skip_checks` gesetzt hattest weil der alte `pysentry`-Wrapper bei jedem Vuln gecrasht ist: das kannst du jetzt entfernen, der Check funktioniert. Er besteht aber nur, was er auch prüfen kann: `uvx` muss vorhanden sein, für npm-/pnpm-Builds auch `npm` bzw. `pnpm`, und `<distribution_folder>/requirements.txt` muss gepinnt und vollständig gehasht sein (das schreibt `viur update requirements`).
+
 
 ## Warum ein Major-Release
 

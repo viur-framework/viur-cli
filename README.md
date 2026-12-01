@@ -36,12 +36,18 @@ What comes with it:
   the deploy folder, pinned to the version recorded in `project.json`.
 - **Version strings with placeholders.** `live-$(year)-$(month)-$(day)` or
   `dev-$(user)-$(ref)` are resolved at deploy time.
-- **A security gate.** `viur check` runs `pip-audit` over the Python
-  environment and `npm audit` / `pnpm audit` over every npm/pnpm build of the
-  given profile; `viur cloud deploy app` runs it first for the profile it
-  deploys, then regenerates `deploy/requirements.txt`, then uploads. The gate
-  fails closed: a missing `uvx`, `npm` or `pnpm`, or an audit that cannot
-  complete, fails the check.
+- **A security gate.** `viur check` runs `pip-audit` over
+  `<distribution_folder>/requirements.txt` of the given profile as it is on
+  disk, and `npm audit` / `pnpm audit` over every npm/pnpm build of that
+  profile. The requirements file has to be pinned and fully hashed, which is
+  what `viur update requirements` writes. What cannot be audited does not
+  pass: a missing or rejected requirements file, a missing `uvx`, `npm` or
+  `pnpm`, or an audit that cannot complete counts like a finding.
+  `viur cloud deploy app` first regenerates the requirements file (it asks,
+  unless `--yes` is given), then runs the check for the profile it deploys,
+  then uploads. When the check does not pass, the deploy asks for confirmation
+  before it continues, also with `--yes`.
+
 
 ## Requirements
 
