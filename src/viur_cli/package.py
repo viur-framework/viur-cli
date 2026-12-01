@@ -8,7 +8,7 @@ import requests
 from .conf import config
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from .cli import cli
-from .utils import echo_success, echo_fatal, echo_info
+from .utils import echo_success, echo_fatal, echo_info, echo_warning
 
 REPOS = {
     "vi": ("viur-framework/viur-vi", "viur-vi.zip"),
@@ -20,7 +20,24 @@ _API_TIMEOUT = 10
 """Seconds the GitHub API may take to connect or to send data before the lookup is given up."""
 
 
-def get_version_info(software: str, version: str, profile: str = "default") -> tuple[str, str]:
+def _is_rate_limited(response: requests.Response) -> bool:
+    """Tell whether GitHub refused an API request because a request quota is used up.
+
+    GitHub answers 429, or 403 together with ``X-RateLimit-Remaining: 0``
+    (primary limit) or a ``Retry-After`` header (secondary limit). A 403
+    without either is a refusal for another reason.
+
+    :param response: The answer of the GitHub API.
+    :return: ``True`` if repeating the request later could succeed.
+    """
+    if response.status_code == 429:
+        return True
+    return response.status_code == 403 and (
+        response.headers.get("X-RateLimit-Remaining") == "0" or "Retry-After" in response.headers
+    )
+
+
+def get_version_info(software: str, version: str, profile: str = "default") -> tuple[str | None, str]:
     """Resolve a version label into a concrete `(version, download_url)` tuple.
 
     Calls the GitHub Releases API to validate that the requested tag
@@ -28,10 +45,15 @@ def get_version_info(software: str, version: str, profile: str = "default") -> t
     On success, also writes the resolved version into ``project.json``
     under ``builds[<software>]`` so subsequent installs are reproducible:
     into the profile's own ``builds`` if it defines any (they replace the
-    default ones), into ``default.builds`` otherwise. Aborts via ``echo_fatal``, without touching
-    ``project.json``, when GitHub cannot be reached, answers with an
-    error (unknown release, rate limit) or describes a release that
-    lacks the archive to download.
+    default ones), into ``default.builds`` otherwise.
+
+    When the lookup is impossible - the API cannot be reached or the
+    request quota is used up - the release is not validated: a warning
+    is printed, ``project.json`` stays untouched and the returned URL
+    points to the release as requested. Aborts via ``echo_fatal``,
+    without touching ``project.json``, when GitHub answers with any
+    other error (e.g. unknown release), with something unreadable, or
+    describes a release that lacks the archive to download.
 
     Args:
         software: One of the keys in :data:`REPOS` (``vi``, ``admin``,
@@ -42,7 +64,8 @@ def get_version_info(software: str, version: str, profile: str = "default") -> t
 
     Returns:
         Tuple ``(real_version, download_url)``; ``real_version`` is the
-        release as GitHub names it (e.g. ``"v4.0.8"``).
+        release as GitHub names it (e.g. ``"v4.0.8"``), or ``None`` if
+        the release could not be validated.
     """
     repo, download_name = REPOS[software]
 
@@ -60,8 +83,20 @@ def get_version_info(software: str, version: str, profile: str = "default") -> t
 
     try:
         req = requests.get(url, timeout=_API_TIMEOUT)
+        unverifiable = f"{req.status_code} {req.reason}" if not req.ok and _is_rate_limited(req) else None
+    except (requests.ConnectionError, requests.Timeout) as e:
+        unverifiable = str(e)
     except requests.RequestException as e:
         echo_fatal(f"Error while fetching version info from {url}: {e}")
+
+    if unverifiable:
+        echo_warning(
+            f"Unable to verify the {software} version ({unverifiable}). "
+            f"Downloading {version} unverified, project.json stays unchanged."
+        )
+        if version == "latest":
+            return None, f"https://github.com/{repo}/releases/latest/download/{download_name}"
+        return None, f"https://github.com/{repo}/releases/download/v{version}/{download_name}"
 
     if not req.ok:
         echo_fatal(f"Error while fetching version info from {url}: {req.status_code} {req.reason}")
@@ -292,6 +327,18 @@ def _scriptor_members(names: list[str]) -> list[str]:
     return members
 
 
+def _echo_installed(software: str, real_version: str | None) -> None:
+    """Report a finished installation.
+
+    :param software: The installed component.
+    :param real_version: The validated release, ``None`` if it could not be validated.
+    """
+    if real_version:
+        echo_success(f"Installed {software} {real_version}")
+    else:
+        echo_success(f"Installed {software}; its version could not be verified")
+
+
 def _install_scriptor(version, target, profile):
     """Download the Scriptor frontend bundle and extract it into the deploy folder.
 
@@ -347,7 +394,7 @@ def _install_scriptor(version, target, profile):
                 case 4:
                     bar.label = "updated successful"
 
-    echo_success(f"Installed scriptor {real_version}")
+    _echo_installed("scriptor", real_version)
 
 
 def _install_admin(version: str, target: str, profile: str = "default"):
@@ -397,7 +444,7 @@ def _install_admin(version: str, target: str, profile: str = "default"):
             elif element == 4:
                 bar.label = "updated successful"
 
-    echo_success(f"Installed admin {real_version}")
+    _echo_installed("admin", real_version)
 
 
 def _install_vi(version, target, profile):
@@ -448,4 +495,4 @@ def _install_vi(version, target, profile):
             elif element == 4:
                 bar.label = "updated successful"
 
-    echo_success(f"Installed vi {real_version}")
+    _echo_installed("vi", real_version)

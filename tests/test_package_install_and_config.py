@@ -563,8 +563,14 @@ def test_get_version_info_queries_github_with_timeout(package, monkeypatch):
     assert calls[0][1] and calls[0][1] > 0
 
 
-def _http_error(status_code, reason):
-    return types.SimpleNamespace(ok=False, status_code=status_code, reason=reason, json=lambda: {"message": reason})
+def _http_error(status_code, reason, **headers):
+    return types.SimpleNamespace(
+        ok=False,
+        status_code=status_code,
+        reason=reason,
+        headers=requests.structures.CaseInsensitiveDict(headers),
+        json=lambda: {"message": reason},
+    )
 
 
 def _not_json():
@@ -573,9 +579,10 @@ def _not_json():
 
 FAILED_LOOKUPS = {
     "not-found": (_http_error(404, "Not Found"), "404 Not Found"),
-    "rate-limit": (_http_error(403, "rate limit exceeded"), "403 rate limit exceeded"),
-    "unreachable": (requests.ConnectionError("no route to host"), "no route to host"),
-    "timeout": (requests.Timeout("read timed out"), "read timed out"),
+    # a 403 that carries no rate limit signal is a refusal, not a full quota
+    "forbidden": (_http_error(403, "Forbidden", **{"X-RateLimit-Remaining": "41"}), "403 Forbidden"),
+    "server-error": (_http_error(500, "Internal Server Error"), "500 Internal Server Error"),
+    "redirect-loop": (requests.TooManyRedirects("Exceeded 30 redirects"), "Exceeded 30 redirects"),
     "no-asset": (types.SimpleNamespace(ok=True, json=lambda: _release("v4.0.8", assets=("notes.txt",))), "viur-vi.zip"),
     "no-name": (types.SimpleNamespace(ok=True, json=lambda: _release(None)), "Unexpected answer"),
     "empty-name": (types.SimpleNamespace(ok=True, json=lambda: _release("")), "Unexpected answer"),
@@ -608,7 +615,7 @@ def test_get_version_info_aborts_on_failed_lookup(package, monkeypatch, capsys, 
 
 def test_install_stops_before_download_on_failed_lookup(package, monkeypatch, tmp_path, capsys):
     _use_config(monkeypatch, package)
-    _fake_lookup(monkeypatch, package, _http_error(403, "rate limit exceeded"))
+    _fake_lookup(monkeypatch, package, _http_error(404, "Not Found"))
     downloads = _fake_download(monkeypatch, _zip_bytes("index.html"))
     (tmp_path / "deploy" / "admin").mkdir(parents=True)
     (tmp_path / "deploy" / "admin" / "old.js").touch()
@@ -768,3 +775,83 @@ def test_removed_install_command_points_to_current_commands(package):
     for component in ("admin", "vi", "scriptor"):
         assert f"'viur {component} install'" in result.output
         assert "install" in package.cli.commands[component].commands
+
+
+UNVERIFIABLE_LOOKUPS = {
+    "primary-limit": _http_error(403, "rate limit exceeded", **{"X-RateLimit-Remaining": "0"}),
+    "secondary-limit-403": _http_error(403, "Forbidden", **{"Retry-After": "60", "X-RateLimit-Remaining": "41"}),
+    "secondary-limit-429": _http_error(429, "Too Many Requests"),
+    "unreachable": requests.ConnectionError("no route to host"),
+    "timeout": requests.Timeout("read timed out"),
+}
+RELEASES = "https://github.com/viur-framework/vi-admin/releases"
+
+
+@pytest.mark.parametrize("answer", UNVERIFIABLE_LOOKUPS.values(), ids=UNVERIFIABLE_LOOKUPS)
+@pytest.mark.parametrize(
+    ("version", "url"),
+    [
+        ("latest", f"{RELEASES}/latest/download/viur-vi.zip"),
+        ("4.0.8", f"{RELEASES}/download/v4.0.8/viur-vi.zip"),
+        ("v4.0.8", f"{RELEASES}/download/v4.0.8/viur-vi.zip"),
+    ],
+)
+def test_get_version_info_falls_back_when_lookup_is_impossible(package, monkeypatch, capsys, answer, version, url):
+    config = _use_config(monkeypatch, package, {"admin": dict(ADMIN_BUILD)})
+    _fake_lookup(monkeypatch, package, answer)
+
+    assert package.get_version_info("admin", version) == (None, url)
+
+    assert "WARNING" in capsys.readouterr().out
+    assert config["default"]["builds"] == {"admin": ADMIN_BUILD}
+    assert config.saves == 0
+
+
+@pytest.mark.parametrize(
+    ("software", "member", "installed"),
+    [
+        ("admin", "index.html", "deploy/old/index.html"),
+        ("vi", "main.html", "deploy/old/main.html"),
+        ("scriptor", "deploy/scriptor/index.html", "deploy/scriptor/index.html"),
+    ],
+)
+def test_install_without_lookup_reports_unverified_version(
+    package, monkeypatch, tmp_path, capsys, software, member, installed
+):
+    config = _use_config(monkeypatch, package)
+    _fake_lookup(monkeypatch, package, UNVERIFIABLE_LOOKUPS["primary-limit"])
+    downloads = _fake_download(monkeypatch, _zip_bytes(member))
+
+    getattr(package, f"_install_{software}")("latest", target="old", profile="default")
+
+    assert [call["url"].rsplit("/", 3)[1:3] for call in downloads] == [["latest", "download"]]
+    assert (tmp_path / installed).is_file()
+    output = capsys.readouterr().out
+    assert f"Installed {software}" in output and "not be verified" in output
+    assert "None" not in output
+    assert config["default"]["builds"] == {}
+    assert config.saves == 0
+
+
+@pytest.mark.parametrize("software", ["admin", "vi", "scriptor"])
+@pytest.mark.parametrize(
+    ("payload", "error"),
+    [
+        (urllib.error.HTTPError("https://x.invalid/", 404, "Not Found", None, None), SystemExit),
+        (b"<html>Not Found</html>", zipfile.BadZipFile),
+    ],
+    ids=["download-404", "no-zip"],
+)
+def test_failed_fallback_download_keeps_old_installation(package, monkeypatch, tmp_path, software, payload, error):
+    config = _use_config(monkeypatch, package)
+    _fake_lookup(monkeypatch, package, UNVERIFIABLE_LOOKUPS["timeout"])
+    _fake_download(monkeypatch, payload)
+    (tmp_path / "deploy" / "old").mkdir(parents=True)
+    (tmp_path / "deploy" / "old" / "old.js").touch()
+
+    with pytest.raises(error):
+        getattr(package, f"_install_{software}")("9.9.9", target="old", profile="default")
+
+    assert _files_below(tmp_path) == ["deploy/old/old.js"]
+    assert config["default"]["builds"] == {}
+    assert config.saves == 0
