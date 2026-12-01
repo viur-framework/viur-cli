@@ -224,6 +224,11 @@ bundle entry is recorded by the install command and used by `update`.
 `distribution_folder`, whatever `target` says; `target` only names the folder
 it removes beforehand.
 
+The install commands look the release up at the GitHub API. If the API is rate
+limited or unreachable, the install proceeds unverified with a warning and
+records no `version` in `project.json`; a release GitHub does not know aborts
+the install.
+
 For `npm` and `pnpm` entries, `viur build clean` also deletes the `target`
 folder below the deploy folder. `target` must be a plain folder name there - no
 path separator, not `.` or `..` - otherwise `viur build clean` aborts.
