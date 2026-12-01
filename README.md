@@ -29,7 +29,7 @@ What comes with it:
 
 - **Profiles.** Every profile inherits `default` and overrides what differs,
   typically `application_name` and `version`.
-- **Builds in declaration order.** The `builds` section lists npm bundles and
+- **Builds in declaration order.** The `builds` section lists npm/pnpm bundles and
   shell steps; `viur build release` runs them top to bottom.
 - **Frontend bundles as packages.** `viur admin install`, `viur vi install` and
   `viur scriptor install` fetch a released bundle from GitHub and unpack it into
