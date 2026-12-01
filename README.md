@@ -215,9 +215,14 @@ Three optional keys apply to all kinds: `clean` is a shell command that
 `viur build clean` runs after its own cleanup, `audit` is a shell command
 that `viur check` runs in the project root instead of the built-in audit
 (exit code 0 passes, anything else fails the check), and `target` overrides the
-folder below the deploy folder into which `viur admin|vi|scriptor install`
+folder below the deploy folder into which `viur admin|vi install`
 unpacks a bundle, defaulting to the component name. `version` on a frontend
 bundle entry is recorded by the install command and used by `update`.
+
+`viur scriptor install` lays the tree of the scriptor bundle (`scriptor/`,
+`static/scriptor/`, `static/font/` and `favicon.ico`) over the profile's
+`distribution_folder`, whatever `target` says; `target` only names the folder
+it removes beforehand.
 
 For `npm` and `pnpm` entries, `viur build clean` also deletes the `target`
 folder below the deploy folder. `target` must be a plain folder name there - no
