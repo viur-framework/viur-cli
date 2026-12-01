@@ -139,7 +139,8 @@ positional argument and defaults to `default`.
 is not a string (quote numbers in `project.json`), and when `appyaml` names
 another file while the deploy folder still contains an `app.yaml`. An `app.yaml`
 that an interrupted deploy left hidden as `.app.yaml` is restored by the next
-`viur cloud deploy app`.
+`viur cloud deploy app`. A profile that still uses the deprecated key
+`appyaml_substitition` gets a warning on every `viur cloud deploy app`.
 
 `viur package <install|update> <admin|vi|scriptor|all>` still works but prints a
 deprecation warning and is removed in v4.0. `viur admin install` and its
