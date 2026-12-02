@@ -11,7 +11,7 @@ from .utils import echo_error
 @click.argument("argument", nargs=-1)
 def install(argument: list):
     echo_error("the ViUR install command is out of Date")
-    echo_error("Please use the 'viur package' commands instead")
+    echo_error("Please use 'viur admin install', 'viur vi install' or 'viur scriptor install' instead")
 
 
 @cli.command(hidden=True)
