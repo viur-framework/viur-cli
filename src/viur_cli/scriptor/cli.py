@@ -102,7 +102,7 @@ def setup():
     """Authenticate against the configured Scriptor base URL and persist the session.
 
     Tries SSO via :func:`ensure_login` first (requires viur-core
-    ≥ 3.8.19); falls back to user+password prompt and stores the
+    >= 3.8.21); falls back to user+password prompt and stores the
     resulting cookies in `viur_scriptor_config.json` for subsequent
     `viur script pull/push/run`.
     """
@@ -110,7 +110,7 @@ def setup():
     base_url = scriptor_config.get("base_url")
 
     try:
-        click.echo("This Feature is only avalible on viur-core 3.8.19 or higher.")
+        click.echo("This Feature is only available on viur-core 3.8.21 or higher.")
         res = ensure_login("", host=base_url)
         if res:
             return
