@@ -472,10 +472,13 @@ def deploy(action, profile, name, ext, yes, skip_checks: bool, database, additio
         return
 
     if action == "app":
+        # rebuild requirements.txt
+        create_req(yes, profile, confirm_value=False)
+
         if not skip_checks:
             from .local import do_checks
 
-            if not do_checks(dev=False):
+            if not do_checks(dev=False, profile=profile):
                 # --yes will not be implemented here because deploying security issues should be an explicit decission
                 if not click.confirm("The checks were not successful, do you want to continue?"):
                     return
@@ -489,9 +492,6 @@ def deploy(action, profile, name, ext, yes, skip_checks: bool, database, additio
 
         if ext:
             version += f"-{ext}"
-
-        # rebuild requirements.txt
-        create_req(yes, profile, confirm_value=False)
 
         app_yaml = Path(conf["distribution_folder"]) / conf.get("appyaml", "app.yaml")
         app_yaml_tmp = app_yaml_hidden = None
