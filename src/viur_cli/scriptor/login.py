@@ -67,16 +67,21 @@ def ensure_login(
     :return: ``True`` once the cookie is stored, ``False`` when the callback server
         cannot be started.
     """
-    try:
-        httpd = make_server(HOST, PORT, callback_app, handler_class=QuietRequestHandler)
-    except OSError as e:
+    reason = None
+    for port in (PORT, 0):
         try:
-            httpd = make_server(HOST, 0, callback_app, handler_class=QuietRequestHandler)
-        except OSError:
-            echo_error(f"Cannot listen on {HOST}:{PORT} for the login callback: {e.strerror or e}")
-            return False
+            httpd = make_server(HOST, port, callback_app, handler_class=QuietRequestHandler)
+            break
+        except OSError as e:
+            # Both messages name why PORT itself is not available.
+            reason = reason or e.strerror or str(e)
+    else:
+        echo_error(f"Cannot listen on {HOST}:{PORT} for the login callback: {reason}")
+        return False
+
+    if reason:
         echo_warning(
-            f"Port {PORT} is not available ({e.strerror or e}), using port {httpd.server_port} instead. "
+            f"Port {PORT} is not available ({reason}), using port {httpd.server_port} instead. "
             f"If the server answers with 403 Forbidden, its redirect whitelist does not allow this port: "
             f"free port {PORT} and try again."
         )
