@@ -9,12 +9,11 @@ In case you encounter a bug, or you miss a feature, please [file an issue](https
 ## Pull Requests
 
 If you created a solution for a problem or added a feature, please make a pull request
-against `develop` (the default branch). This can also be done as a draft, in case you want to
+against `main` (the default branch). This can also be done as a draft, in case you want to
 discuss a change or aren't finished.
 
-Both `develop` and `main` are protected: changes land through pull requests with at least one
-approving review, history is kept linear (squash or rebase, no merge commits) and force pushes
-are rejected.
+`main` is protected: changes land through pull requests with at least one approving review,
+history is kept linear (squash or rebase, no merge commits) and force pushes are rejected.
 
 Label breaking changes with `breaking-changes`; the label decides where the change shows up in
 the generated release notes.
@@ -51,6 +50,12 @@ If there are documentation changes to review, there should be a 'doc-review' tag
 
 Please document your changes and provide info in any form you can.
 
+The published site is built with mkdocs from `cli-docs/`; its command reference is generated
+from the docstrings and help texts of the click commands. To preview it locally:
+
+- `uv run --group docs mkdocs serve` serves the site at <http://127.0.0.1:8000/viur-cli/>
+- `uv run --group docs mkdocs build --strict` is what the deploy workflow runs on `main`
+
 ## Versioning
 
 `viur-cli` uses the semantic versioning scheme.<br>
@@ -85,9 +90,21 @@ lives in [`pyproject.toml`](/pyproject.toml) under `[tool.ruff]`. A
 
 - `uv sync` installs ruff and pre-commit (dev dependency group)
 - `uv run pre-commit install` activates the git hook, once per clone
-- `ruff check` blocks the commit on lint errors; `ruff format` rewrites the staged files,
-  re-stage them and commit again
-- Run both manually with `uv run ruff check src` and `uv run ruff format src`
+- `ruff check --fix` fixes what it can and blocks the commit on the rest; `ruff format`
+  rewrites the staged files, re-stage them and commit again
+- Run both manually with `uv run ruff check src tests` and `uv run ruff format src tests`
+
+## Tests
+
+The tests live in `tests/` and run with [pytest](https://docs.pytest.org), which is not a
+project dependency:
+
+- `uv run --with pytest pytest tests` runs the suite
+- A fix comes with a test that fails without it; a new test file follows the pattern of the
+  existing ones: change into `tmp_path` before importing `viur_cli.conf`, because the import
+  looks for a `project.json` and changes the working directory, and replace `config` by a fake
+- Tests never call `gcloud`, GitHub or a ViUR instance; mock `subprocess` and `requests`
+- No workflow runs the tests or the linter yet, so run both before opening a pull request
 
 ## Releasing
 
@@ -100,12 +117,9 @@ In case you have appropriate permissions, a release can be done this way:
 
 ## Branches
 
-`viur-cli` has two actively maintained branches:
-
-- **develop** is the default branch and target for all pull requests. It holds the next
-  release and may be published as pre-release to PyPI.
-- **main** is the current stable version as released on PyPI. The maintainer brings `develop`
-  into `main` at release time.
+`viur-cli` has one maintained branch: **main**. It is the default branch, the target for all
+pull requests and the source of the releases. A release, pre-releases included, is a `v*` tag
+on `main`.
 
 ## Maintenance
 

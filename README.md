@@ -315,7 +315,7 @@ cd your-project
 uv add --dev --editable ../viur-cli
 ```
 
-Pull requests target `develop`; the rules are in [CONTRIBUTING.md](CONTRIBUTING.md).
+Pull requests target `main`; the rules are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
