@@ -13,7 +13,7 @@ from .utils import echo_error, echo_info, echo_warning
 @click.argument("profile", default="default")
 @click.argument("additional_args", nargs=-1)
 def update(action, profile, additional_args):
-    """Regenerate project-managed deploy files (currently `deploy/requirements.txt`).
+    """Regenerate project-managed deploy files (currently `requirements.txt` in the `distribution_folder`).
 
     \b
     Examples:
@@ -25,7 +25,7 @@ def update(action, profile, additional_args):
 
 
 def create_req(yes, profile, confirm_value=True):
-    """Compile pyproject.toml into deploy/requirements.txt with hashes via `uv pip compile`.
+    """Export the locked dependencies of the project into ``requirements.txt`` with hashes via ``uv export``.
 
     Args:
         yes: Skip the confirmation prompt before regeneration.
@@ -35,13 +35,13 @@ def create_req(yes, profile, confirm_value=True):
             is False.
 
     Side effects:
-        * Calls ``uv pip compile pyproject.toml --generate-hashes -o
-          deploy/requirements.txt``.
+        * Calls ``uv export --format requirements-txt --no-dev`` with
+          ``<distribution_folder>/requirements.txt`` as output file.
         * Post-processes the result: for any ``foo[extra]==X.Y`` line,
           appends a stripped ``foo==X.Y`` line for callers that don't
           understand extras syntax.
-        * Aborts the process via ``sys.exit(1)`` if uv is missing or the
-          compile step fails.
+        * Aborts the process via ``sys.exit(1)`` if ``pyproject.toml`` or
+          uv is missing, or if the export or its post-processing fails.
     """
     conf = config.get_profile(profile)
     dist_folder = Path(conf["distribution_folder"])

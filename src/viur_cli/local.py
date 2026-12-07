@@ -42,7 +42,7 @@ def get_user_info():
 @click.argument("profile", default="default")
 @click.argument("additional_args", nargs=-1)
 def run(profile, additional_args):
-    """Start the application locally via app_server (requires an active gcloud login).
+    """Start the application locally via app_server (requires `gcloud auth application-default login`).
 
     Resolves ``application_name`` from the profile and forwards
     ``--appyaml``, ``--port`` and ``--gunicorn_port`` to ``app_server``
@@ -72,7 +72,7 @@ def run(profile, additional_args):
 @cli.command()
 @click.argument("profile", default="default")
 def env(profile):
-    """Print the resolved profile and the versions of CLI tools used by ViUR development."""
+    """Print the project format, the build versions of PROFILE and the versions of the tools used for ViUR."""
 
     valid_icon = "\U00002714"
     failed_icon = "\U0000274c"
@@ -181,11 +181,12 @@ def env(profile):
 
 @cli.command()
 @click.argument("profile", default="default")
-@click.option("--dev", "-d", is_flag=True, default=False)
+@click.option("--dev", "-d", is_flag=True, default=False, help="Accepted for compatibility, without effect")
 def check(profile, dev):
     """Audit Python (pip-audit) and npm/pnpm (npm/pnpm audit) dependencies for known vulnerabilities.
 
-    The builds to audit are taken from PROFILE.
+    The requirements file and the builds to audit are taken from PROFILE.
+    The result is printed only: the command always ends with exit code 0.
     """
 
     if do_checks(dev, profile=profile):

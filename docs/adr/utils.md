@@ -1,11 +1,13 @@
 ---
-covers: [viur_cli.utils.echo_fatal, viur_cli.utils.echo_error, viur_cli.utils.rmdir, viur_cli.utils.system, viur_cli.utils.replace_vars]
+covers: [viur_cli.utils.echo_fatal, viur_cli.utils.echo_error, viur_cli.utils.rmdir, viur_cli.utils.is_plain_folder_name, viur_cli.utils.system, viur_cli.utils.replace_vars]
 status: accepted
 ---
 ## Seam
 
 All user-facing output goes through the `echo_*` functions. Aborting the
-process is `utils.echo_fatal`, nothing else. Deleting a folder that comes
+process with a message is `utils.echo_fatal`; the exceptions are
+`cloud._run_deploy`, which passes on the exit code of gcloud, and the loader
+states in `conf.py`. Deleting a folder that comes
 from configuration is `utils.rmdir`. Running a chained shell string is
 `utils.system`; anything new that does not need chaining uses
 `subprocess.run` with an argv list directly.
@@ -24,11 +26,12 @@ from configuration is `utils.rmdir`. Running a chained shell string is
 
 ## Traps
 
-- The `rmdir` guard uses `os.path.commonpath` and therefore accepts a
-  path equal to the cwd. `rmdir("deploy/..")` from the project root deletes
-  the project root. Callers must reject `.`, `..` and paths with
-  separators themselves; `package._run_op` does, `build._clean` does not
-  (state as of v3.1.1).
+- The `rmdir` guard compares resolved paths and requires the cwd to be a
+  strict parent: the cwd itself, anything outside it and symlinks pointing
+  out of it are refused; a path that is itself a symlink is only unlinked.
+  Config values that end up in `rmdir` are validated with
+  `utils.is_plain_folder_name` (`build._clean`; `package._run_op` carries
+  an inline copy of the same check).
 - `echo_error` and friends write to **stdout**, in colour. Only the
   deprecation warning in `package.py` uses `err=True`. Tooling that greps
   stderr for viur errors finds nothing.

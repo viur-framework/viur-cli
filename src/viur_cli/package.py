@@ -167,7 +167,9 @@ def _run_op(operation: str, component: str, profile: str, version: str = "latest
 
     The install folder below ``distribution_folder`` defaults to the
     component name and can be overridden per build via
-    ``builds.<component>.target`` in ``project.json``.
+    ``builds.<component>.target`` in ``project.json``. For scriptor,
+    ``target`` only names the folder removed beforehand; the files land in
+    the layout of the archive below ``distribution_folder``.
     """
     conf = config.get_profile(profile)
     handlers = {"vi": _install_vi, "admin": _install_admin, "scriptor": _install_scriptor}
@@ -205,7 +207,8 @@ def package(operation, component, profile, version):
 
     The 'viur package …' surface is kept for backwards compatibility and
     will be removed in v4.0. Prefer 'viur admin install', 'viur scriptor
-    update', etc.
+    update', etc. The component 'all' has no successor: run the commands
+    per component.
     """
     new_form = f"viur {component} {operation}" + (
         f" {version}" if operation == "install" and version != "latest" else ""
