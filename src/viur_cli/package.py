@@ -1,13 +1,14 @@
 import os
 import shutil
+import tempfile
+import urllib.request
 import zipfile
 import click
 import requests
 from .conf import config
-from pathlib import Path
-from urllib.request import urlretrieve
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from .cli import cli
-from .utils import echo_success, echo_fatal, echo_error, echo_info
+from .utils import echo_success, echo_fatal, echo_info, echo_warning
 
 REPOS = {
     "vi": ("viur-framework/viur-vi", "viur-vi.zip"),
@@ -15,67 +16,136 @@ REPOS = {
     "scriptor": ("viur-framework/viur-scriptor", "source.zip"),
 }
 
+_API_TIMEOUT = 10
+"""Seconds the GitHub API may take to connect or to send data before the lookup is given up."""
 
-def get_version_info(software: str, version: str) -> tuple[str, str]:
+
+def _is_rate_limited(response: requests.Response) -> bool:
+    """Tell whether GitHub refused an API request because a request quota is used up.
+
+    GitHub answers 429, or 403 together with ``X-RateLimit-Remaining: 0``
+    (primary limit) or a ``Retry-After`` header (secondary limit). A 403
+    without either is a refusal for another reason.
+
+    :param response: The answer of the GitHub API.
+    :return: ``True`` if repeating the request later could succeed.
+    """
+    if response.status_code == 429:
+        return True
+    return response.status_code == 403 and (
+        response.headers.get("X-RateLimit-Remaining") == "0" or "Retry-After" in response.headers
+    )
+
+
+def get_version_info(software: str, version: str, profile: str = "default") -> tuple[str | None, str]:
     """Resolve a version label into a concrete `(version, download_url)` tuple.
 
     Calls the GitHub Releases API to validate that the requested tag
     exists and to translate ``"latest"`` into the corresponding semver.
     On success, also writes the resolved version into ``project.json``
-    under ``default.builds[<software>]`` so subsequent installs are
-    reproducible.
+    under ``builds[<software>]`` so subsequent installs are reproducible:
+    into the profile's own ``builds`` if it defines any (they replace the
+    default ones), into ``default.builds`` otherwise.
+
+    When the lookup is impossible - the API cannot be reached or the
+    request quota is used up - the release is not validated: a warning
+    is printed, ``project.json`` stays untouched and the returned URL
+    points to the release as requested; the caller stores an explicitly
+    requested version once its download succeeded. Aborts via ``echo_fatal``,
+    without touching ``project.json``, when GitHub answers with any
+    other error (e.g. unknown release), with something unreadable, or
+    describes a release that lacks the archive to download.
 
     Args:
         software: One of the keys in :data:`REPOS` (``vi``, ``admin``,
             ``scriptor``).
         version: A semver string (with or without a leading ``v``) or
             the literal ``"latest"``.
+        profile: Profile from ``project.json`` the installation is for.
 
     Returns:
-        Tuple ``(real_version, download_url)``. ``real_version`` may be
-        ``None`` if the GitHub API request failed; the function falls
-        back to the unvalidated ``version`` for the URL in that case.
+        Tuple ``(real_version, download_url)``; ``real_version`` is the
+        release as GitHub names it (e.g. ``"v4.0.8"``), or ``None`` if
+        the release could not be validated.
     """
     repo, download_name = REPOS[software]
 
-    if version[0] == "v":
+    if version.startswith("v"):
         echo_info('Version should be provided without a leading "v"!')
         version = version[1:]  # normalize it!
+
+    if not version:
+        echo_fatal(f"The {software} version must not be empty")
 
     if version == "latest":
         url = f"https://api.github.com/repos/{repo}/releases/latest"
     else:
         url = f"https://api.github.com/repos/{repo}/releases/tags/v{version}"
 
-    if not (req := requests.get(url)).ok:
-        echo_error(f"Error while fetching version info (request failed): {req.status_code} {req.reason}")
-        real_version = None  # Unknown
-    else:
-        # It's a validated and real existing version, so save it the project.json if necessary!
-        real_version: str = req.json()["name"]
-        version_str = real_version.lstrip("v")
+    try:
+        req = requests.get(url, timeout=_API_TIMEOUT)
+        unverifiable = f"{req.status_code} {req.reason}" if not req.ok and _is_rate_limited(req) else None
+    except (requests.ConnectionError, requests.Timeout) as e:
+        unverifiable = str(e)
+    except requests.RequestException as e:
+        echo_fatal(f"Error while fetching version info from {url}: {e}")
 
-        if software not in config["default"]["builds"]:
-            config["default"]["builds"][software] = {
-                "kind": "exec",
-                "command": f"viur package install {software} {version_str if version != 'latest' else ''}".strip(),
-            }
+    if unverifiable:
+        echo_warning(f"Unable to verify the {software} version ({unverifiable}). Downloading {version} unverified.")
+        if version == "latest":
+            return None, f"https://github.com/{repo}/releases/latest/download/{download_name}"
+        return None, f"https://github.com/{repo}/releases/download/v{version}/{download_name}"
 
-        if config["default"]["builds"].get("version") != version_str:
-            config["default"]["builds"][software]["version"] = version_str
-            config.save()
+    if not req.ok:
+        echo_fatal(f"Error while fetching version info from {url}: {req.status_code} {req.reason}")
 
-    if not real_version and version == "latest":
-        download_url = f"https://github.com/{repo}/releases/latest/download/{download_name}"
-    else:
-        # if the request before didn't failed, we use always the version
-        tag = real_version if real_version else f"v{version}"
-        download_url = f"https://github.com/{repo}/releases/download/{tag}/{download_name}"
+    try:
+        release = req.json()
+        real_version: str = release["name"]
+        if not (version_str := real_version.lstrip("v")):
+            raise ValueError("release without a name")
+        assets = [asset["name"] for asset in release["assets"]]
+    except (ValueError, LookupError, TypeError, AttributeError):
+        echo_fatal(f"Unexpected answer from {url}")
+
+    if download_name not in assets:
+        echo_fatal(f"Release {real_version} of {repo} does not provide {download_name}")
+
+    # It's a validated and real existing version, so save it the project.json if necessary!
+    _store_version(software, version_str, profile, pinned=version != "latest")
+
+    download_url = f"https://github.com/{repo}/releases/download/{real_version}/{download_name}"
 
     return real_version, download_url
 
 
-_DEPRECATION_REMOVED_IN = "v3.2"
+def _store_version(software: str, version: str, profile: str, pinned: bool) -> None:
+    """Save the installed version of a component into ``project.json``.
+
+    :param software: The installed component.
+    :param version: The installed version, without a leading ``v``.
+    :param profile: Profile the installation is for.
+    :param pinned: Whether a newly created build entry reinstalls exactly this version.
+    """
+    section = profile if "builds" in config[profile] else "default"
+    builds = config[section]["builds"]
+
+    if software not in builds:
+        arguments = [version] if pinned else []
+        if section != "default":
+            # the profile follows the version on the command line, so both have to be spelled out
+            arguments = [version if pinned else "latest", profile]
+        builds[software] = {
+            "kind": "exec",
+            "command": " ".join([f"viur {software} install", *arguments]),
+        }
+
+    if builds[software].get("version") != version:
+        builds[software]["version"] = version
+        config.save()
+
+
+_DEPRECATION_REMOVED_IN = "v4.0"
 
 
 def _run_op(operation: str, component: str, profile: str, version: str = "latest") -> None:
@@ -134,7 +204,7 @@ def package(operation, component, profile, version):
     """[DEPRECATED] Use 'viur <component> <operation>' instead.
 
     The 'viur package …' surface is kept for backwards compatibility and
-    will be removed in v3.2. Prefer 'viur admin install', 'viur scriptor
+    will be removed in v4.0. Prefer 'viur admin install', 'viur scriptor
     update', etc.
     """
     new_form = f"viur {component} {operation}" + (
@@ -219,58 +289,129 @@ def scriptor_update(profile):
     _run_op("update", "scriptor", profile, "latest")
 
 
-def checkreturncode(output):
-    """Echo success or abort fatally based on a CompletedProcess's returncode."""
-    if output.returncode == 0:
-        echo_success("update was successful")
+_DOWNLOAD_TIMEOUT = 60
+"""Seconds a download may stall on connecting or on a single read before it is aborted."""
+
+
+def _download(url: str, destination: Path) -> None:
+    """Download `url` into the file `destination`.
+
+    Aborts via ``echo_fatal`` when the server cannot be reached, answers
+    with an error, or stalls for longer than :data:`_DOWNLOAD_TIMEOUT`.
+
+    :param url: Address of the file to fetch.
+    :param destination: File to write; an existing file is replaced.
+    """
+    try:
+        with urllib.request.urlopen(url, timeout=_DOWNLOAD_TIMEOUT) as response, destination.open("wb") as f:
+            shutil.copyfileobj(response, f)
+    except OSError as e:
+        echo_fatal(f"Unable to download {url}: {e}")
+
+
+_SCRIPTOR_ARCHIVE_ROOT = "deploy/"
+"""Folder inside the scriptor release archive whose content belongs into the distribution folder."""
+
+
+def _scriptor_members(names: list[str]) -> list[str]:
+    """Select the members of a scriptor release archive that get installed.
+
+    Only members below :data:`_SCRIPTOR_ARCHIVE_ROOT` are part of the
+    installation; anything else in the archive is skipped. Aborts via
+    ``echo_fatal`` when a member name is absolute or contains ``..``
+    (on POSIX or Windows rules), or when the archive ships nothing below
+    that folder.
+
+    :param names: Member names as listed by the archive.
+    :return: The member names to extract.
+    """
+    for name in names:
+        for path in (PurePosixPath(name), PureWindowsPath(name)):
+            if path.anchor or ".." in path.parts:
+                echo_fatal(f"Refusing the scriptor archive: member {name!r} points outside the installation")
+
+    members = [name for name in names if name.startswith(_SCRIPTOR_ARCHIVE_ROOT)]
+    if not members:
+        echo_fatal(f"Unexpected scriptor archive: it ships nothing below {_SCRIPTOR_ARCHIVE_ROOT!r}")
+    return members
+
+
+def _finish_install(software: str, real_version: str | None, version: str, profile: str) -> None:
+    """Report a finished installation.
+
+    An explicitly requested version that could not be validated is saved
+    into ``project.json`` here, as its download proved the release exists.
+
+    :param software: The installed component.
+    :param real_version: The validated release, ``None`` if it could not be validated.
+    :param version: The version as requested.
+    :param profile: Profile the installation is for.
+    """
+    if real_version:
+        echo_success(f"Installed {software} {real_version}")
+    elif (version := version.removeprefix("v")) != "latest":
+        _store_version(software, version, profile, pinned=True)
+        echo_success(f"Installed {software} v{version}; the release could not be verified")
     else:
-        echo_fatal("update exited with a non zero success code")
+        echo_success(f"Installed {software}; its version could not be verified")
 
 
 def _install_scriptor(version, target, profile):
     """Download the Scriptor frontend bundle and extract it into the deploy folder.
 
+    The release archive brings its own tree (``scriptor/``,
+    ``static/scriptor/``, ``static/font/``, ``favicon.ico``), which is
+    laid over ``conf['distribution_folder']``; existing files of the
+    same name are replaced.
+
     Args:
         version: Semver string or ``"latest"``.
         target: Subfolder name under ``conf['distribution_folder']``
-            (typically ``"scriptor"``).
+            (typically ``"scriptor"``) that is removed before the new
+            files are copied. The archive itself always installs into
+            ``scriptor``.
         profile: Profile from ``project.json`` used to resolve
             ``distribution_folder``.
     """
     conf = config.get_profile(profile)
     dist_folder = conf["distribution_folder"]
 
-    real_version, download_url = get_version_info("scriptor", version)
+    real_version, download_url = get_version_info("scriptor", version, profile)
 
     scriptor_path = Path(dist_folder, target)
-    tmp_zip_file = Path("scriptor.zip")
 
     def step_label(step: int) -> str:
         if step == 1:
             return "downloading scriptor..."
-        elif step == 1:
-            return "clearing scriptor..."
         elif step == 2:
             return "extracting scriptor..."
+        elif step == 3:
+            return "clearing scriptor..."
         elif step == 4:
             return "success!"
 
-    with click.progressbar([1, 2, 3, 4], label="updating scriptor...", item_show_func=step_label) as bar:
+    with (
+        tempfile.TemporaryDirectory() as tmp_dir,
+        click.progressbar([1, 2, 3, 4], label="updating scriptor...", item_show_func=step_label) as bar,
+    ):
+        tmp_zip_file = Path(tmp_dir, "scriptor.zip")
+        # Unpacked aside first, so a broken archive leaves the existing installation alone.
+        staging = Path(tmp_dir, "extracted")
         for element in bar:
             match element:
                 case 1:
-                    urlretrieve(download_url, tmp_zip_file)
+                    _download(download_url, tmp_zip_file)
                 case 2:
+                    with zipfile.ZipFile(tmp_zip_file) as zip_f:
+                        zip_f.extractall(staging, members=_scriptor_members(zip_f.namelist()))
+                case 3:
                     if os.path.exists(scriptor_path):
                         shutil.rmtree(scriptor_path)
-                case 3:
-                    with zipfile.ZipFile(tmp_zip_file) as zip_f:
-                        zip_f.extractall()
+                    shutil.copytree(staging / _SCRIPTOR_ARCHIVE_ROOT, dist_folder, dirs_exist_ok=True)
                 case 4:
-                    tmp_zip_file.unlink()
                     bar.label = "updated successful"
 
-    echo_success(f"Installed admin {real_version}")
+    _finish_install("scriptor", real_version, version, profile)
 
 
 def _install_admin(version: str, target: str, profile: str = "default"):
@@ -285,36 +426,42 @@ def _install_admin(version: str, target: str, profile: str = "default"):
     conf = config.get_profile(profile)
     dist_folder = conf["distribution_folder"]
 
-    real_version, download_url = get_version_info("admin", version)
+    real_version, download_url = get_version_info("admin", version, profile)
 
     admin_path = Path(dist_folder, target)
-    tmp_zip_file = Path("vi-admin.zip")
 
     def step_label(step: int) -> str:
         if step == 1:
             return "downloading admin..."
         elif step == 2:
-            return "remove old admin..."
-        elif step == 3:
             return "extracting new admin..."
+        elif step == 3:
+            return "remove old admin..."
         elif step == 4:
             return "success!"
 
-    with click.progressbar([1, 2, 3, 4], label="updating admin...", item_show_func=step_label) as bar:
+    with (
+        tempfile.TemporaryDirectory() as tmp_dir,
+        click.progressbar([1, 2, 3, 4], label="updating admin...", item_show_func=step_label) as bar,
+    ):
+        tmp_zip_file = Path(tmp_dir, "vi-admin.zip")
+        # Unpacked aside first, so a broken archive leaves the existing installation alone.
+        staging = Path(tmp_dir, "extracted")
         for element in bar:
             if element == 1:
-                urlretrieve(download_url, tmp_zip_file)
+                _download(download_url, tmp_zip_file)
             elif element == 2:
+                with zipfile.ZipFile(tmp_zip_file) as zip_f:
+                    zip_f.extractall(staging)
+            elif element == 3:
                 if os.path.exists(admin_path):
                     shutil.rmtree(admin_path)
-            elif element == 3:
-                with zipfile.ZipFile(tmp_zip_file) as zip_f:
-                    zip_f.extractall(admin_path)
+                admin_path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(staging, admin_path)
             elif element == 4:
-                tmp_zip_file.unlink()
                 bar.label = "updated successful"
 
-    echo_success(f"Installed admin {real_version}")
+    _finish_install("admin", real_version, version, profile)
 
 
 def _install_vi(version, target, profile):
@@ -330,33 +477,39 @@ def _install_vi(version, target, profile):
     conf = config.get_profile(profile)
     dist_folder = conf["distribution_folder"]
 
-    real_version, download_url = get_version_info("vi", version)
+    real_version, download_url = get_version_info("vi", version, profile)
 
     vi_path = Path(dist_folder, target)
-    tmp_zip_file = Path("vi.zip")
 
     def step_label(step: int) -> str:
         if step == 1:
             return f"downloading {version} vi..."
         elif step == 2:
-            return "remove old vi..."
-        elif step == 3:
             return "extracting new vi..."
+        elif step == 3:
+            return "remove old vi..."
         elif step == 4:
             return "success!"
 
-    with click.progressbar([1, 2, 3, 4], label="updating vi...", item_show_func=step_label) as bar:
+    with (
+        tempfile.TemporaryDirectory() as tmp_dir,
+        click.progressbar([1, 2, 3, 4], label="updating vi...", item_show_func=step_label) as bar,
+    ):
+        tmp_zip_file = Path(tmp_dir, "vi.zip")
+        # Unpacked aside first, so a broken archive leaves the existing installation alone.
+        staging = Path(tmp_dir, "extracted")
         for element in bar:
             if element == 1:
-                urlretrieve(download_url, tmp_zip_file)
+                _download(download_url, tmp_zip_file)
             elif element == 2:
+                with zipfile.ZipFile(tmp_zip_file) as zip_f:
+                    zip_f.extractall(staging)
+            elif element == 3:
                 if os.path.exists(vi_path):
                     shutil.rmtree(vi_path)
-            elif element == 3:
-                with zipfile.ZipFile(tmp_zip_file) as zip_f:
-                    zip_f.extractall(vi_path)
+                vi_path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(staging, vi_path)
             elif element == 4:
-                tmp_zip_file.unlink()
                 bar.label = "updated successful"
 
-    echo_success(f"Installed vi {real_version}")
+    _finish_install("vi", real_version, version, profile)

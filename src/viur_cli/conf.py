@@ -1,11 +1,22 @@
 import json
+import re
 import click
 import requests
 import os
 import contextlib as _contextlib
 import io as _io
+from pathlib import Path
 from .utils import echo_error, echo_fatal, echo_info
 from .version import __version__ as cli_version
+
+
+class ConfigNotFound(SystemExit):
+    """Exit raised by :meth:`Config.load` when no parent folder holds the config file.
+
+    Lets a caller tell "not inside a project" apart from a config file
+    that exists but cannot be used; uncaught it ends the process like
+    any other fatal error.
+    """
 
 
 class Config(dict):
@@ -53,21 +64,23 @@ class Config(dict):
             os.chdir("..")
             changed = True
 
-            if os.getcwd() == "/":
+            # a filesystem root is its own parent, whatever the platform calls it
+            if (cwd := Path.cwd()) == cwd.parent:
                 if self.path:
                     self.save()
                     self.load()
                     return
                 else:
-                    echo_fatal(f"{self.FILENAME} not found - please check if you are in the right folder.")
+                    echo_error(f"{self.FILENAME} not found - please check if you are in the right folder.")
+                    raise ConfigNotFound(1)
 
         if changed:
             echo_info(f"Project root is {os.getcwd()}")
 
         try:
-            f = open(self.FILENAME, "r")
-            self.path = os.getcwd()
-            self.update(json.loads(f.read()))
+            with open(self.FILENAME, "r") as f:
+                self.path = os.getcwd()
+                self.update(json.loads(f.read()))
 
         except FileNotFoundError:
             echo_fatal(f"Can't open {self.FILENAME} for reading")
@@ -89,6 +102,30 @@ class Config(dict):
         with open(self.FILENAME, "w") as f:
             json.dump(self, f, indent=4)
             f.write("\n")
+
+
+_DEPRECATED_INSTALL_COMMAND = re.compile(r"\bviur package install (admin|scriptor|vi)(?=\s|$)")
+_DEPRECATED_INSTALL_ALL_COMMAND = re.compile(r"viur\s+package\s+install\s+all(?:\s+latest(?:\s+(?P<profile>\S+))?)?")
+
+
+def _migrate_install_command(command: str) -> str:
+    """Translate a stored ``viur package install ...`` build command into the current command form.
+
+    ``viur package install <component>`` becomes ``viur <component> install``
+    wherever it occurs in the command. ``viur package install all`` becomes
+    ``viur admin install && viur scriptor install``, but only when it is the
+    whole command and names no version other than ``latest``: the old form
+    ignored the version, and two chained commands cannot be spliced into a
+    longer shell line without changing its meaning. Everything else is
+    returned unchanged.
+
+    :param command: The ``command`` of a build entry.
+    :return: The command to store.
+    """
+    if match := _DEPRECATED_INSTALL_ALL_COMMAND.fullmatch(command.strip()):
+        arguments = f" latest {profile}" if (profile := match["profile"]) else ""
+        return f"viur admin install{arguments} && viur scriptor install{arguments}"
+    return _DEPRECATED_INSTALL_COMMAND.sub(r"viur \1 install", command)
 
 
 class ProjectConfig(Config):
@@ -155,9 +192,8 @@ class ProjectConfig(Config):
             self["format"] = old_format
             del self["default"]["format"]
 
-        assert self["format"] in ["1.0.0", "1.0.1", "1.1.0", "1.1.1", "1.2.0", self.VERSION], (
-            "Invalid formatversion, you have to fix it manually"
-        )
+        if self["format"] not in ["1.0.0", "1.0.1", "1.1.0", "1.1.1", "1.2.0", self.VERSION]:
+            echo_fatal(f"Invalid format version {self['format']!r} in {self.FILENAME}, you have to fix it manually")
 
         # Version 1.0.1
         if (pyodide_version := self["default"].get("pyodide")) and pyodide_version.startswith("v"):
@@ -197,11 +233,18 @@ class ProjectConfig(Config):
             if entry in self["default"]:
                 version_value = self["default"][entry].lstrip("v")
                 self["default"]["builds"][entry] = {
-                    "command": f"viur package install {entry}",
+                    "command": f"viur {entry} install",
                     "kind": "exec",
                     "version": version_value,
                 }
                 del self["default"][entry]
+
+        # `viur package install <component>` is deprecated; version and profile keep their position
+        for profile in self.values():
+            builds = profile.get("builds") if isinstance(profile, dict) else None
+            for build in builds.values() if isinstance(builds, dict) else ():
+                if isinstance(build, dict) and isinstance(command := build.get("command"), str):
+                    build["command"] = _migrate_install_command(command)
 
         if format_version_updated:
             response = click.prompt(
@@ -217,7 +260,12 @@ class ProjectConfig(Config):
                 self["default"]["builds"].pop("admin", None)
                 echo_info("You are using the Vi Administration")
 
-        self.save()
+        # Compared with the file, not with the state at the start of migrate(): keys the file lacks count too.
+        with open(self.FILENAME, "r") as f:
+            stored = json.load(f)
+
+        if self != stored:
+            self.save()
 
 
 def print_changelog_from_github(user, repo, last_version):
@@ -268,22 +316,60 @@ class ScriptorConfig(Config):
         super().__init__(**kwargs)
 
 
-# Create specific configs.
-# v3 transitional patch: ProjectConfig() / ScriptorConfig() call sys.exit(1)
-# at module import time when project.json is missing. We swallow the SystemExit
-# so module import succeeds outside a viur project (e.g. for `viur --help`).
-# Stderr is redirected during the call so the auto-init's "project.json not
-# found" message doesn't spam every CLI invocation. Consumers that actually
-# use these globals will hit the original error path on first access — that's
-# the right place to surface the message. The proper fix (lazy / dataclass
-# config) is deferred to a later branch.
-_cwd = os.getcwd()
-with _contextlib.redirect_stderr(_io.StringIO()), _contextlib.redirect_stdout(_io.StringIO()):
+class _UnusableConfig:
+    """Stand-in for a config whose file exists but could not be loaded.
+
+    Importing the module must not fail, so that the help of every command
+    stays reachable. Any use of the object - attribute, item or membership
+    access, iteration, truth test - prints what the loader reported and
+    exits with status 1.
+
+    :param reason: The output the loader produced before it gave up.
+    """
+
+    def __init__(self, reason: str):
+        self._reason = reason
+
+    def _abort(self, *args):
+        click.echo(self._reason, nl=False)
+        raise SystemExit(1)
+
+    __getattr__ = __getitem__ = __setitem__ = __delitem__ = __contains__ = __iter__ = __len__ = _abort
+
+
+def _load_config(factory):
+    """Create a config without letting it print or end the process.
+
+    :param factory: Callable returning the loaded config.
+    :return: The config, or an :class:`_UnusableConfig` if loading was fatal.
+    :raises ConfigNotFound: If there is no config file, i.e. no project.
+    """
+    output = _io.StringIO()
     try:
-        config = ProjectConfig()
-        scriptor_config = ScriptorConfig(path=config.path)
+        with _contextlib.redirect_stderr(output), _contextlib.redirect_stdout(output):
+            return factory()
+    except ConfigNotFound:
+        raise
     except SystemExit:
-        # the lookup walked up to `/`; return to where the user called us (e.g. for `viur create`)
-        os.chdir(_cwd)
-        config = None
-        scriptor_config = None
+        return _UnusableConfig(output.getvalue())
+
+
+# Create specific configs.
+# v3 transitional patch: both are loaded at import time. Outside a viur project
+# that must not fail or print anything, so the import also works for commands
+# that need no project (e.g. `viur --help`, `viur create`); `config` is None
+# then. A project file that exists but cannot be used does not fail the import
+# either, it fails the first command that touches the config. The proper fix
+# (lazy / dataclass config) is deferred to a later branch.
+_cwd = os.getcwd()
+try:
+    config = _load_config(ProjectConfig)
+    if isinstance(config, _UnusableConfig):
+        scriptor_config = config
+    else:
+        scriptor_config = _load_config(lambda: ScriptorConfig(path=config.path))
+except ConfigNotFound:
+    # the lookup walked up to `/`; return to where the user called us (e.g. for `viur create`)
+    os.chdir(_cwd)
+    config = None
+    scriptor_config = None
