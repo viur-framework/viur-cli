@@ -42,7 +42,6 @@ plugins:
   - search
 
 # Erweitere die Nav während du Inhalte schreibst.
-# Vorerst nur Home + auto-generierte Befehlsreferenz.
 nav:
   - Home: index.md
   - Befehle: commands/index.md

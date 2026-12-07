@@ -6,7 +6,7 @@ v3 ist ein **uv-only Release** mit Säuberung von Junior-Code-Mustern und kritis
 
 | Was | Aktion |
 |---|---|
-| `project.json` | nichts zu tun, gleiches Format |
+| `project.json` | nichts zu tun, gleiches Format; die CLI trägt beim ersten Lauf `cli-version` ein und stellt veraltete Build-Kommandos um |
 | Pipfile / pipenv | einmalig auf uv migrieren (siehe unten) |
 | `viur package install <X>` | weiter funktional, aber **deprecated, Entfernung in v4.0** — auf `viur <X> install` umstellen |
 | Sonstige Befehle (`viur run/build/cloud/env/check`) | unverändert |
@@ -51,23 +51,23 @@ Die alten `viur package install <kind>` / `viur package update <kind>` Aufrufe b
 
 In Skripten / `mise.toml`-Tasks / CI-Pipelines die alten Aufrufe finden und ersetzen reicht.
 
-Ein Build-Kommando `viur package install all` in der `project.json` stellt die CLI beim Laden selbst auf `viur admin install && viur scriptor install` um. Ausgenommen sind Einträge mit einer expliziten Version außer `latest` und solche, in denen der Aufruf Teil eines längeren Shell-Kommandos ist: die bleiben stehen und müssen von Hand umgestellt werden.
+Build-Kommandos in der `project.json` stellt die CLI beim Laden selbst um: `viur package install admin|vi|scriptor ...` wird zu `viur <komponente> install ...`, auch innerhalb eines längeren Shell-Kommandos. `viur package install all` wird zu `viur admin install && viur scriptor install`. Bei `all` ausgenommen sind Einträge mit einer expliziten Version außer `latest` und solche, in denen der Aufruf Teil eines längeren Shell-Kommandos ist: die bleiben stehen und müssen von Hand umgestellt werden. `viur package update ...` wird nicht umgestellt.
 
 ## Security-Hinweise (was sich intern geändert hat)
 
-v3 hat alle `os.system`- und `shell=True`-Aufrufe mit User-Input durch saubere argv-Listen ersetzt. **Für End-User unsichtbar**, aber relevant für CI-Sicherheit:
+v3 hat die `os.system`- und `shell=True`-Aufrufe der Cloud-Befehle (Deploy, Copy, Backup) durch argv-Listen ersetzt. `viur run`, die Build-Schritte und eigene `audit`-Kommandos laufen weiter über eine Shell. **Für End-User unsichtbar**, aber relevant für CI-Sicherheit:
 
-- Bucket-Namen / Projekt-IDs / Profile-Namen die in deinem `project.json` oder via `click.prompt` reinkommen werden nicht mehr durch eine Shell interpretiert. Deploy-Pfade sind robust gegen Sonderzeichen.
+- Bucket-Namen / Projekt-IDs / Profile-Namen die in deinem `project.json` oder via `click.prompt` reinkommen werden in den `viur cloud ...`-Befehlen nicht mehr durch eine Shell interpretiert. Deploy-Pfade sind robust gegen Sonderzeichen.
 - `viur run` benutzt für die gcloud-Auth-Abfrage jetzt die `requests`-Library statt einer Shell-`curl`-Pipe.
-- `viur check` wechselte vom (intern instabilen) `pysentry-rs` auf das von der PyPA gepflegte `pip-audit` (mit OSV-Datenbank).
+- `viur check` wechselte von `pipenv check` (v2) auf das von der PyPA gepflegte `pip-audit` (mit OSV-Datenbank).
 
-Wenn du in CI bisher `--skip_checks` gesetzt hattest weil der alte `pysentry`-Wrapper bei jedem Vuln gecrasht ist: das kannst du jetzt entfernen, der Check funktioniert. Er besteht aber nur, was er auch prüfen kann: `uvx` muss vorhanden sein, für npm-/pnpm-Builds auch `npm` bzw. `pnpm`, und `<distribution_folder>/requirements.txt` muss gepinnt und vollständig gehasht sein (das schreibt `viur update requirements`).
+Wenn du in CI bisher `--skip_checks` gesetzt hattest: das kannst du jetzt entfernen, der Check funktioniert. Er besteht aber nur, was er auch prüfen kann: `uvx` muss vorhanden sein, für npm-/pnpm-Builds auch `npm` bzw. `pnpm` (pnpm ab 11.28.13 bzw. 12.22.0), und `<distribution_folder>/requirements.txt` muss gepinnt und vollständig gehasht sein (das schreibt `viur update requirements`). Besteht der Check nicht, fragt `viur cloud deploy app` nach, ob es weitergehen soll. `viur check` selbst endet immer mit Exit-Code 0, das Ergebnis steht nur in der Ausgabe.
 
 ## Warum ein Major-Release
 
 - **uv only** — Pipfile-Support ist weg. Wer noch nicht migriert ist muss das tun.
 - **Veraltete Cloud-Function-Deploy-Syntax** wurde stillschweigend gefixt. Wenn dein `project.json` Cloud-Functions definiert: nochmal mit `viur cloud deploy cloudfunction` testen, das gcloud-Argument-Format wurde leicht angepasst (z.B. `--region=...` statt `--region='...'`).
-- **Eintry-Point in `pyproject.toml`** ist intern auf `viur_cli.cli:main` gewechselt. Wer den Entry-Point nicht selbst patcht: nichts zu tun.
+- **Entry-Point in `pyproject.toml`** ist intern auf `viur_cli.cli:main` gewechselt. Wer den Entry-Point nicht selbst patcht: nichts zu tun.
 
 ## Wenn du auf v2 bleiben willst
 
