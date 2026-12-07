@@ -13,21 +13,26 @@ and call `config.get_profile(profile)` inside the command body.
 
 Schema changes to `project.json` go into `ProjectConfig.migrate()` as a
 new `if self["format"] == "<old>"` block plus a bump of `VERSION` and of
-the allowed-format list in the `assert`.
+the allowed-format list in the format check of `migrate()`.
 
 ## Rules
 
 - No second `ProjectConfig()` anywhere. `load()` runs `os.chdir` and
   `migrate()` again, and `migrate()` may prompt interactively, call the
   GitHub releases API and rewrite `project.json`.
-- `config` may be `None`. The module swallows the `SystemExit` from the
-  auto-load so `viur --help`, shell completion and the mkdocs shim work
-  outside a project. Never touch `config` at module import time in a
-  command module; fail inside the command via `get_profile`.
+- `config` is `None` when no `project.json` is found (`ConfigNotFound`);
+  the import stays silent and the cwd is restored, so `viur --help`, shell
+  completion and the mkdocs shim work outside a project. A `project.json`
+  that exists but cannot be loaded gives an `_UnusableConfig`, which prints
+  the loader error and exits with 1 on first use. Never touch `config` at
+  module import time in a command module.
 - `migrate()` must be idempotent. It runs on every CLI invocation, not only
-  after an upgrade, and always ends in `save()`.
-- Renaming a `project.json` key needs a migrate step. The misspelled key
-  `appyaml_substitition` (read by `cloud.deploy`) stays until one exists.
+  after an upgrade, and saves only when the result differs from the file on
+  disk.
+- Renaming a `project.json` key needs a migrate step or a read fallback.
+  `appyaml_substitution` is the current key; the misspelled
+  `appyaml_substitition` is still read by `cloud.deploy` with a deprecation
+  warning and is not rewritten by `migrate()`.
 - Profile names `format` and `default` are reserved. `default` is the base
   layer every profile is merged onto.
 
@@ -42,14 +47,15 @@ the allowed-format list in the `assert`.
   of `default`; nested keys are not merged.
 - Passing `path=` to the constructor turns "file not found at filesystem
   root" into "create the file at `path`". `ScriptorConfig(path=config.path)`
-  uses this; `ProjectConfig()` never does and aborts instead.
+  uses this; `ProjectConfig()` never does and raises `ConfigNotFound` instead.
 - `ScriptorConfig` is discovered by the same walk-up as `project.json`. A
   `viur_scriptor_config.json` in a parent directory shadows the project's.
 - `cli-version` in `project.json` is compared to the running CLI version on
   every run. A mismatch triggers a network call for release notes and a
   save. Offline this only prints an error and continues.
 - `self["format"]` is set before `load()` and overwritten by the file
-  content; the `assert` list is the only validation.
+  content; the format check in `migrate()` (`echo_fatal` on an unknown
+  value) is the only validation.
 
 ## Why not
 
@@ -57,12 +63,13 @@ the allowed-format list in the `assert`.
   the comment at the bottom of `conf.py`). A dataclass next to the dict
   globals would double the migration surface. Replace it in one step or
   not at all.
-- **Why swallow `SystemExit` at import**: the alternative (lazy loading)
-  touches every command. Until that lands the guard stays; removing it
-  breaks `viur --help` outside a project.
-- **Why `migrate()` saves every time**: a format upgrade must persist
-  before the command runs. The cost is that `project.json` is rewritten
-  and re-indented on every invocation. Accepted.
+- **Why catch `ConfigNotFound` and `SystemExit` at import**: the
+  alternative (lazy loading) touches every command. Until that lands
+  `_load_config` stays; removing it breaks `viur --help` outside a project
+  and with a broken `project.json`.
+- **Why `migrate()` compares against the file before saving**: a format
+  upgrade must persist before the command runs, but an unchanged file must
+  not be rewritten on every invocation.
 
 ## See also
 

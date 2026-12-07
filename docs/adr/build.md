@@ -4,8 +4,9 @@ status: accepted
 ---
 ## Seam
 
-A build step is an entry in `default.builds.<name>` of `project.json`
-with a `kind`. A new kind is one `case` in `viur_cli.build._build` and one
+A build step is an entry in the `builds` section of the profile in
+`project.json` (`default.builds.<name>`, unless the profile defines its own
+`builds`) with a `kind`. A new kind is one `case` in `viur_cli.build._build` and one
 in `viur_cli.build._clean`. The recognised keys per kind are documented on
 those two functions; the config shape is not validated anywhere else.
 
@@ -24,22 +25,26 @@ those two functions; the config shape is not validated anywhere else.
 
 - `target` is relative to `distribution_folder`, `source` is relative to
   `sources_folder`. Two different roots in the same entry.
-- `utils.rmdir` refuses paths outside the project root but accepts the
-  project root itself. `target: ".."` in an npm build resolves to the root
-  and `viur build clean` deletes the project. `package._run_op` guards
-  its `target` against this; `_clean` does not (state as of v3.1.1).
+- `utils.rmdir` refuses the working directory itself and anything outside
+  it, after resolving symlinks. `_clean` additionally requires `target` to
+  be a plain folder name (`utils.is_plain_folder_name`) and aborts if
+  `distribution_folder` is the project directory or if the target is, or
+  contains, `sources_folder`. `package._run_op` applies the same plain-name
+  rule to its own `target`.
 - The `admin`, `vi` and `scriptor` entries are ordinary `exec` builds whose
-  `command` is `viur package install <x>`, written by `ProjectConfig.migrate`
-  and `package.get_version_info`. `viur build release` therefore downloads
+  `command` is `viur <x> install [version] [profile]`, written by
+  `ProjectConfig.migrate` and `package._store_version`. `viur build release`
+  therefore downloads
   the frontends from GitHub every time. The `version` key on these entries
   is informational (`viur env`); pinning happens only through the version
   inside the command string.
-- That written command uses the `viur package` form which the CLI itself
-  marks as deprecated for removal in v3.2. Existing `project.json` files
-  carry it; removing the shim without a migrate step breaks
-  `viur build release`.
+- `ProjectConfig.migrate` rewrites stored `viur package install <comp>`
+  commands to `viur <comp> install` on load. Not rewritten: `viur package
+  install all` inside a longer command or with a version other than
+  `latest`, and any `viur package update ...`. Those still need the
+  `package` shim, which is scheduled for removal in v4.0.
 - `additional_args` is accepted by `viur build release` and `viur build
-  app` and ignored by both kinds.
+  app` and ignored by every kind.
 
 ## Why not
 
