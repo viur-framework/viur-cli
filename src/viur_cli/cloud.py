@@ -89,7 +89,7 @@ def datastore_export(profile):
 @cloud.command(context_settings={"ignore_unknown_options": True})
 @click.argument("action", type=click.Choice(["backup"]))
 def enable(action):
-    """Enable an optional cloud feature on the active project (currently only `backup`)."""
+    """Enable an optional cloud feature for the project of the `default` profile (currently only `backup`)."""
     if action == "backup":
         enable_gcp_backup()
 
@@ -192,7 +192,7 @@ def cleanup(service, option, profile):
 @cloud.command(context_settings={"ignore_unknown_options": True})
 @click.argument("action", type=click.Choice(["backup"]))
 def disable(action):
-    """Disable an optional cloud feature on the active project (currently only `backup`)."""
+    """Disable an optional cloud feature for the project of the `default` profile (currently only `backup`)."""
     if action == "backup":
         disable_gcp_backup()
 
@@ -260,7 +260,7 @@ def disable_gcp_backup():
 @click.argument("action", type=click.Choice(["gcroles"]))
 @click.argument("profile", default="default")
 def setup(action, profile):
-    """Apply IAM-role bindings from `<profile>_roles.json` back to the project."""
+    """Apply IAM-role bindings from `<profile>_roles.json` back to the project (currently not functional)."""
     if action == "gcroles":
         gcloud_setup_roles(profile)
 
@@ -269,7 +269,7 @@ def setup(action, profile):
 @click.argument("action", type=click.Choice(["gcroles"]))
 @click.argument("profile", default="default")
 def get(action, profile):
-    """Read information from the active cloud project (currently: IAM roles)."""
+    """Read information from the cloud project of PROFILE (IAM roles; currently not functional)."""
 
     if action == "gcroles":
         gcloud_get_roles(profile)
@@ -444,7 +444,7 @@ def _run_deploy(argv):
 @click.argument("additional_args", nargs=-1)
 @click.option("--ext", "-e", default=None)
 @click.option("--yes", "-y", is_flag=True, default=False)
-@click.option("--skip_checks", is_flag=True, help="Skip the security checks before the deployment")
+@click.option("--skip_checks", is_flag=True, help="Skip the dependency audit before an `app` deployment")
 @click.option("--name", "-n", default=None)
 @click.option("--database", "-d", default=None, help="Target Datastore database for `index` (default: `(default)`)")
 def deploy(action, profile, name, ext, yes, skip_checks: bool, database, additional_args):
@@ -460,19 +460,30 @@ def deploy(action, profile, name, ext, yes, skip_checks: bool, database, additio
 
     Action-specific behaviour:
 
-    * ``app`` runs `viur check` first (unless ``--skip_checks``) and then
-      ``gcloud app deploy`` against ``conf['distribution_folder']``. The
-      version label resolves ``$(...)`` variables in
-      ``project.json``'s ``version`` field. ``--ext`` appends a suffix.
-    * ``index`` reads ``deploy/index.yaml`` and sorts/dedupes index
-      definitions by kind before deploy. ``--database`` deploys the indexes
-      to a named Datastore database via ``gcloud datastore indexes create``,
-      because ``gcloud app deploy`` only ever targets ``(default)``.
-    * ``cron`` / ``queue`` deploy the matching ``deploy/<action>.yaml``.
-    * ``cloudfunction`` requires ``--name`` to point at a function entry
-      defined in ``project.json`` under ``gcloud.functions``.
+    * ``app`` first offers to regenerate ``requirements.txt`` in the
+      ``distribution_folder`` (the question defaults to no; ``--yes``
+      regenerates without asking), then runs the `viur check` audits on the
+      file as it is then (unless ``--skip_checks``; if they fail, you are
+      asked whether to continue, also with ``--yes``) and then
+      ``gcloud app deploy --no-promote`` against the ``distribution_folder``.
+      The version label resolves ``$(...)`` variables in ``project.json``'s
+      ``version`` field, is lower-cased and reduced to ``a-z``, ``0-9`` and
+      ``-``. ``--ext`` appends ``-<ext>``.
+    * ``index`` reads ``index.yaml`` in the ``distribution_folder`` and
+      sorts/dedupes its index definitions by kind, rewriting the file when
+      that changes it. ``--database`` deploys the indexes to a named
+      Datastore database via ``gcloud datastore indexes create``, because
+      ``gcloud app deploy`` only ever targets ``(default)``.
+    * ``cron`` / ``queue`` deploy the matching ``<action>.yaml`` in the
+      ``distribution_folder``.
+    * ``cloudfunction`` deploys a function entry defined in ``project.json``
+      under ``gcloud.functions`` via ``gcloud run deploy``; without
+      ``--name`` the name is asked for. ``--yes``, ``--ext`` and additional
+      arguments have no effect here.
 
-    If gcloud fails, the command exits with gcloud's exit code.
+    If gcloud fails, the command exits with gcloud's exit code. Other aborts
+    end with exit code 0: a declined confirmation after failed checks, a
+    missing or invalid ``index.yaml`` and ``--database`` on another action.
     """
     conf = config.get_profile(profile)
 

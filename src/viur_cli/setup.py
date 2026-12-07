@@ -13,7 +13,8 @@ def create(ctx, name, args):
     """Clone viur-base into ./NAME and run its clean-base.py setup wizard.
 
     ARGS are passed unchanged to ``clean-base.py`` (e.g. ``--frontend spa``);
-    use ``viur create NAME -- --help`` to list them.
+    use ``viur create NAME -- --help`` to list them (this clones the
+    project first).
 
     Optionally chains into ``./viur-gcloud-setup.sh NAME`` if confirmed,
     so the project is wired to a fresh GCP project in one shot.

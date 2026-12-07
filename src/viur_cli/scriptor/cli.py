@@ -101,10 +101,11 @@ def configure(url: str, username: str, working_dir: str):
 def setup():
     """Authenticate against the configured Scriptor base URL and persist the session.
 
-    Tries SSO via :func:`ensure_login` first (requires viur-core
-    >= 3.8.21); falls back to user+password prompt and stores the
-    resulting cookies in `viur_scriptor_config.json` for subsequent
-    `viur script pull/push/run`.
+    Starts a login through the browser first (requires viur-core
+    >= 3.8.21) and waits for its callback. Ctrl+C, or a callback server
+    that cannot be started, leads to a username and password prompt
+    instead. The resulting cookies are stored in
+    `viur_scriptor_config.json` for subsequent `viur script pull/push/run`.
     """
 
     base_url = scriptor_config.get("base_url")
@@ -268,22 +269,24 @@ def pull(ctx: click.Context, force: bool):
     "-f",
     is_flag=True,
     default=False,
-    help="Force push files from the local working directory onto the server",
+    help="Overwrite changed and create missing scripts on the server without asking",
 )
 @click.option(
     "--watch",
     "-w",
     is_flag=True,
     default=False,
-    help="Watch for file changes in the script folder and push them to the server",
+    help="Stay running and push every .py file of the script folder when it changes",
 )
 @click.pass_context
 def push(ctx: click.Context, force: bool, watch: bool):
     """Upload local working_dir scripts to the server.
 
-    Skips files whose SHA-256 already matches the server-side copy.
-    With ``--watch`` the command stays running and re-pushes any file
-    that changes on disk.
+    Files whose content equals the server-side copy (line endings
+    ignored) are skipped. Changed and new files are pushed after a
+    confirmation, or without asking with ``--force``. With ``--watch``
+    nothing is pushed up front: the command stays running and pushes
+    every ``.py`` file when it is modified.
     """
 
     check_session(ctx)
