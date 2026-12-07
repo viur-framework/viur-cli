@@ -46,3 +46,4 @@ nav:
   - Home: index.md
   - Befehle: commands/index.md
   - Migration v2 → v3: migration/v2-to-v3.md
+  - Änderungen 3.1.1 auf 3.2.0: migration/v3.1-to-v3.2.md

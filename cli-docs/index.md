@@ -15,6 +15,9 @@ Voraussetzungen: Python ≥ 3.11, [uv](https://docs.astral.sh/uv/) ≥ 0.9.15.
 !!! note "Migration von v2"
     Wer von v2 kommt: das `project.json`-Format ist unverändert. Pipenv-Projekte müssen zuerst auf uv migrieren. [Details in der Migrations-Sektion](migration/v2-to-v3.md).
 
+!!! note "Von 3.1.1 auf 3.2.0"
+    Neue Funktionen und geändertes Verhalten bei Deploy, Check, Install und Login: [Änderungen von 3.1.1 auf 3.2.0](migration/v3.1-to-v3.2.md).
+
 ## Schnellstart
 
 ```bash
