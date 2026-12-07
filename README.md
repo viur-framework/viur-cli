@@ -44,10 +44,7 @@ What comes with it:
   profile. The requirements file has to be pinned and fully hashed, which is
   what `viur update requirements` writes. What cannot be audited does not
   pass: a missing or rejected requirements file, a missing `uvx`, `npm` or
-  `pnpm`, or an audit that cannot complete counts like a finding. Two limits:
-  `viur check` reports on the terminal and always exits with 0, so it does not
-  fail a pipeline on its own, and outside a ViUR project it audits nothing and
-  passes.
+  `pnpm`, or an audit that cannot complete counts like a finding.
   `viur cloud deploy app` first offers to regenerate the requirements file (it
   asks with default no; `--yes` regenerates without asking), then runs the check
   for the profile it deploys on the file as it is then, then uploads. When the
@@ -131,7 +128,7 @@ The reference is generated from the code and lives at
 | `viur cloud init` | bootstrap a fresh App Engine project by deploying its cron and queue configs |
 | `viur cloud create function` | add a cloud function entry to `project.json` |
 | `viur cloud enable\|disable backup` | create or remove the backup bucket `backup-dot-<application_name>` and its IAM bindings, always for the `default` profile |
-| `viur cloud get\|setup gcroles [profile]` | meant to export IAM role bindings to `<profile>_roles.json` and apply them back; not functional at the moment |
+| `viur cloud get\|setup gcroles [profile]` | export IAM role bindings to `<profile>_roles.json`, or apply them back |
 | `viur cloud copy <bucket2bucket\|bucket2local\|local2bucket>` | copy data between buckets, or between a bucket and the Datastore |
 | `viur cloud cleanup` | run `gcloud datastore indexes cleanup` against `deploy/index.yaml` |
 | `viur update requirements [profile]` | export the locked dependencies of the project, without the dev group, into `<distribution_folder>/requirements.txt` with hashes via `uv export` |
@@ -148,9 +145,7 @@ spelled out to reach it: `viur admin install latest live`,
 
 `viur cloud deploy app` always deploys with `--no-promote`: the new version gets
 no traffic until it is promoted. When gcloud fails, `viur cloud deploy` exits
-with gcloud's exit code. Other aborts still end with exit code 0: a declined
-confirmation after a failed check, a missing or invalid `index.yaml`, and
-`--database` on anything but `index`. Arguments meant for gcloud go after `--`.
+with gcloud's exit code. Arguments meant for gcloud go after `--`.
 
 `viur cloud deploy app` aborts when a value in an `appyaml_substitution` object
 is not a string (quote numbers in `project.json`), and when `appyaml` names
