@@ -1,6 +1,7 @@
 import contextlib
 import itertools
 import json
+from pathlib import Path
 import re
 import sys
 import threading
@@ -80,9 +81,8 @@ def env(profile):
     click.echo("Project Info:\n--------------------------------")
     try:
         click.echo(f"format: {config['format']}")
-        for entry in conf["builds"]:
-            if entry in conf["builds"]:
-                click.echo(f"\n {entry}: {conf['builds'][entry]['version']} ")
+        for entry, build in conf["builds"].items():
+            click.echo(f"\n {entry}: {build.get('version', '-')} ")
 
     except Exception as e:
         echo_error("Error while collecting viur info")
@@ -109,28 +109,28 @@ def env(profile):
         git_version = subprocess.check_output(["git", "--version"]).decode("utf-8")
         click.echo(f"{valid_icon} {git_version}")
     else:
-        click.echo(f"{failed_icon}")
+        click.echo(f"{failed_icon} git")
 
     # python3
     if shutil.which("python3"):
         npm_version = subprocess.check_output(["python3", "-V"]).decode("utf-8")
         click.echo(f"{valid_icon} python3 > {npm_version}")
     else:
-        click.echo(f"{failed_icon}")
+        click.echo(f"{failed_icon} python3")
 
     # python
     if shutil.which("python"):
         npm_version = subprocess.check_output(["python", "-V"]).decode("utf-8")
         click.echo(f"{valid_icon} python > {npm_version}")
     else:
-        click.echo(f"{failed_icon}")
+        click.echo(f"{failed_icon} python")
 
     # python3
     if shutil.which("pyenv"):
         pyenv_version = subprocess.check_output(["pyenv", "--version"]).decode("utf-8")
         click.echo(f"{valid_icon} {pyenv_version}")
     else:
-        click.echo(f"{failed_icon}")
+        click.echo(f"{failed_icon} pyenv")
 
     # npm
     if shutil.which("npm"):
@@ -169,16 +169,26 @@ def env(profile):
         click.echo(f"{failed_icon} gcloud")
 
     click.echo("\nYour default gcloud user Info:\n--------------------------------")
-    for k, v in get_user_info().items():
-        click.echo(f"{k}: {v}")
+    try:
+        user_info = get_user_info()
+    except Exception as e:
+        # Only the error type: the request carries an access token.
+        echo_error(f"Not available ({type(e).__name__}) - is gcloud installed and logged in?")
+    else:
+        for k, v in user_info.items():
+            click.echo(f"{k}: {v}")
 
 
 @cli.command()
+@click.argument("profile", default="default")
 @click.option("--dev", "-d", is_flag=True, default=False)
-def check(dev):
-    """Audit Python (pip-audit) and npm/pnpm (npm/pnpm audit) dependencies for known vulnerabilities."""
+def check(profile, dev):
+    """Audit Python (pip-audit) and npm/pnpm (npm/pnpm audit) dependencies for known vulnerabilities.
 
-    if do_checks(dev):
+    The builds to audit are taken from PROFILE.
+    """
+
+    if do_checks(dev, profile=profile):
         utils.echo_info("\U00002714 No vulnerabilities found.")
 
 
@@ -232,46 +242,85 @@ def _pnpm_audit_is_reliable() -> bool:
     return version >= (12, 22, 0) or (11, 28, 13) <= version < (12, 0, 0)
 
 
-def do_checks(dev=True):
+def do_checks(dev: bool = True, profile: str = "default") -> bool:
     """Run Python (pip-audit) and npm/pnpm (npm/pnpm audit) vulnerability scans.
 
-    Args:
-        dev: Reserved for future filtering between dev/prod-only deps.
-            Currently unused but kept on the signature for caller
-            compatibility.
+    The Python scan covers ``requirements.txt`` in the ``distribution_folder``
+    of ``profile`` as it is on disk; the file has to be pinned and fully
+    hashed, which is what ``viur update requirements`` writes. It is neither
+    regenerated nor resolved through pip. The npm/pnpm scan covers the builds
+    of ``profile``; a build with an ``audit`` key runs that shell command
+    instead of the built-in audit and fails the check on any non-zero exit.
 
-    Returns:
-        ``True`` when no vulnerabilities were found across either scan,
-        ``False`` if at least one was reported or an npm/pnpm build could
-        not be audited (tool missing, pnpm too old, audit failed). A build
-        with an ``audit`` key runs that shell command instead of the
-        built-in audit and fails the check on any non-zero exit. pip-audit
-        failures are printed but do not flip the return value to ``False``.
+    Outside a ViUR project there is nothing to audit: both scans are skipped
+    and the check passes.
+
+    :param dev: Reserved for future filtering between dev/prod-only deps.
+        Currently unused but kept on the signature for caller compatibility.
+    :param profile: Profile key from ``project.json`` whose requirements
+        file and builds are audited.
+    :return: ``True`` when no vulnerabilities were found across either scan,
+        ``False`` if at least one was reported or a scan could not be
+        completed (``uvx``, npm or pnpm missing, pnpm too old, requirements
+        file missing or not fully hashed, audit failed or printed an
+        unreadable report).
     """
     has_vulnerabilities = False
+
+    if config is None:
+        click.echo("\n\n" + "=" * 60)
+        click.echo("No project.json found - skipping npm/pnpm audit and pip-audit")
+        click.echo("=" * 60)
+        return True
+
+    conf = config.get_profile(profile)
+    requirements_file = Path(conf["distribution_folder"]) / "requirements.txt"
 
     # --- Python vulnerability check via pip-audit (PyPA tool, OSV data) ---
     try:
         with _spinner("Scanning Python dependencies (pip-audit)"):
             result = subprocess.run(
-                ["uvx", "pip-audit", "--format", "json", "--vulnerability-service", "osv"],
+                # Without `-r` pip-audit audits the throwaway environment uvx runs it in.
+                # `--disable-pip` takes the pins as they are instead of resolving (and building) them.
+                [
+                    "uvx",
+                    "pip-audit",
+                    "--format",
+                    "json",
+                    "--vulnerability-service",
+                    "osv",
+                    "--disable-pip",
+                    "-r",
+                    str(requirements_file),
+                ],
                 capture_output=True,
                 text=True,
             )
     except FileNotFoundError:
-        echo_warning("uvx not found; skipping Python vulnerability check.")
+        # Python dependencies that cannot be audited must not pass as clean.
+        has_vulnerabilities = True
+        echo_error("uvx not found - cannot audit Python dependencies")
     else:
         # pip-audit returncode: 0 = no vulns, 1 = vulns found, anything else = real error.
         if result.returncode not in (0, 1):
+            has_vulnerabilities = True
             echo_error(f"pip-audit failed (exit {result.returncode}): {(result.stderr or result.stdout)[:500]}")
         else:
             try:
                 data = json.loads(result.stdout)
-            except json.JSONDecodeError as e:
-                echo_error(f"Failed to parse pip-audit output: {e}")
-                echo_error(f"Raw output (truncated): {result.stdout[:500]}")
+                # A report without a dependency list says nothing about what was audited.
+                if not isinstance(data, dict) or not isinstance(data.get("dependencies"), list):
+                    raise ValueError("report has no dependency list")
+            except ValueError as e:
+                has_vulnerabilities = True
+                # pip-audit also exits 1 with empty stdout when it rejects the requirements file.
+                echo_error(f"pip-audit could not audit {requirements_file}: {e}")
+                echo_error(f"Output (truncated): {(result.stderr or result.stdout)[-500:]}")
+                echo_error(
+                    f"If the file is missing or not fully hashed, run `viur update requirements {profile}` first."
+                )
             else:
-                deps = data.get("dependencies", [])
+                deps = data["dependencies"]
                 vuln_deps = [d for d in deps if d.get("vulns")]
                 total_vulns = sum(len(d["vulns"]) for d in vuln_deps)
 
@@ -285,17 +334,13 @@ def do_checks(dev=True):
 
                 if vuln_deps:
                     has_vulnerabilities = True
-                    click.echo("Run `uvx pip-audit --vulnerability-service osv` for per-package detail.")
+                    click.echo(
+                        f"Run `uvx pip-audit --vulnerability-service osv --disable-pip -r {requirements_file}` "
+                        "for per-package detail."
+                    )
                 click.echo()
 
     # --- npm / pnpm vulnerability check ---
-    if config is None:
-        click.echo("\n\n" + "=" * 60)
-        click.echo("No project.json found - skipping npm/pnpm audit")
-        click.echo("=" * 60)
-        return not has_vulnerabilities
-
-    conf = config.get_profile("default")
     builds = conf.get("builds", {})
     sources_folder = conf.get("sources_folder", "./sources")
 
@@ -322,7 +367,7 @@ def do_checks(dev=True):
 
     if not npm_builds and not custom_audits:
         click.echo("\n\n" + "=" * 60)
-        click.echo("No npm/pnpm builds found in config - skipping npm audit")
+        click.echo("No npm/pnpm builds found in config - skipping npm/pnpm audit")
         click.echo("=" * 60)
 
     for build in npm_builds:

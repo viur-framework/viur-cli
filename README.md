@@ -194,11 +194,11 @@ of named profiles, each of which is `default` overlaid with its own keys.
 | `gcloud.region`, `gcloud.max-instances` | passed to `gcloud app deploy` |
 | `gcloud.functions.<name>` | cloud function definitions for `viur cloud deploy cloudfunction`, written by `viur cloud create function` |
 | `appyaml` | a file name other than `app.yaml` inside the deploy folder |
-| `appyaml_substitition` | `true` replaces `$PROJECT_ID`, `$PROJECT_VERSION` and `$CLI_PROFILE` in `app.yaml` before deploying; an object adds further `"$PATTERN": "value"` pairs |
+| `appyaml_substitution` | `true` replaces `$PROJECT_ID`, `$PROJECT_VERSION` and `$CLI_PROFILE` in `app.yaml` before deploying; an object adds further `"$PATTERN": "value"` pairs |
 | `port`, `gunicorn_port` | forwarded to `app_server` by `viur run` |
 
-Note the spelling of `appyaml_substitition`: the key is misspelled in the code
-and kept that way so existing files keep working.
+The misspelled `appyaml_substitition` is deprecated but still read, so existing
+files keep working. If a profile sets both, `appyaml_substitution` wins.
 
 ### Builds
 

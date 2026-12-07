@@ -3,13 +3,14 @@ from pathlib import Path
 import subprocess
 import os
 import string
+import sys
 import time
 from datetime import datetime
 import click
 import yaml
 from .conf import config
 from .cli import cli
-from .utils import echo_success, echo_fatal, echo_error, echo_info, replace_vars
+from .utils import echo_success, echo_fatal, echo_error, echo_info, echo_warning, replace_vars
 from .update import create_req
 
 
@@ -431,6 +432,12 @@ def run_command(command):
         print(f"Error executing command: {e}")
 
 
+def _run_deploy(argv):
+    # A failed deploy must not look like a success to the calling shell or pipeline.
+    if returncode := subprocess.run(argv, check=False).returncode:
+        sys.exit(returncode)
+
+
 @cloud.command()
 @click.argument("action", type=click.Choice(["app", "index", "cron", "queue", "cloudfunction"]))
 @click.argument("profile", default="default")
@@ -464,6 +471,8 @@ def deploy(action, profile, name, ext, yes, skip_checks: bool, database, additio
     * ``cron`` / ``queue`` deploy the matching ``deploy/<action>.yaml``.
     * ``cloudfunction`` requires ``--name`` to point at a function entry
       defined in ``project.json`` under ``gcloud.functions``.
+
+    If gcloud fails, the command exits with gcloud's exit code.
     """
     conf = config.get_profile(profile)
 
@@ -472,10 +481,13 @@ def deploy(action, profile, name, ext, yes, skip_checks: bool, database, additio
         return
 
     if action == "app":
+        # rebuild requirements.txt
+        create_req(yes, profile, confirm_value=False)
+
         if not skip_checks:
             from .local import do_checks
 
-            if not do_checks(dev=False):
+            if not do_checks(dev=False, profile=profile):
                 # --yes will not be implemented here because deploying security issues should be an explicit decission
                 if not click.confirm("The checks were not successful, do you want to continue?"):
                     return
@@ -490,40 +502,64 @@ def deploy(action, profile, name, ext, yes, skip_checks: bool, database, additio
         if ext:
             version += f"-{ext}"
 
-        # rebuild requirements.txt
-        create_req(yes, profile, confirm_value=False)
-
         app_yaml = Path(conf["distribution_folder"]) / conf.get("appyaml", "app.yaml")
         app_yaml_tmp = app_yaml_hidden = None
-        if appyaml_substitition := conf.get("appyaml_substitition"):
-            app_yaml_tmp = app_yaml.with_stem(f"app{time.time_ns()}.tmp")
+        # A deploy with substitution hides app.yaml while gcloud runs; killed hard, it cannot put the file back.
+        app_yaml_leftover = app_yaml.with_stem(f".{app_yaml.stem}")
+        if app_yaml.name == "app.yaml" and app_yaml_leftover.exists() and not app_yaml.exists():
+            echo_warning(f"Restoring {app_yaml} from {app_yaml_leftover}, left behind by an interrupted deploy")
+            app_yaml_leftover.rename(app_yaml)
 
-            susbtitutions = {
-                "$PROJECT_ID": conf["application_name"],
-                "$PROJECT_VERSION": version,
-                "$CLI_PROFILE": profile,
-            }
-            if isinstance(appyaml_substitition, dict):
-                susbtitutions |= appyaml_substitition
+        # gcloud takes an app.yaml inside the deploy folder and then ignores --appyaml.
+        app_yaml_default = Path(conf["distribution_folder"]) / "app.yaml"
+        if app_yaml.name != "app.yaml" and app_yaml_default.exists():
+            echo_fatal(
+                f"{app_yaml} is configured as appyaml, but gcloud would deploy with {app_yaml_default}. "
+                f"Remove or rename {app_yaml_default} for {app_yaml} to be used."
+            )
 
-            new_content = app_yaml.read_text()
-            for pattern, replacment in susbtitutions.items():
-                new_content = new_content.replace(pattern, replacment)
-            app_yaml_tmp.write_text(new_content)
-            additional_args = [f"--appyaml={app_yaml_tmp.resolve()}", *additional_args]
-
-            # Sadly the --appyaml does only work if the deploy dir does not contain an app.yaml,
-            # thefore we make it "hidden" for the gcloud CLI if there is "app.yaml" is not
-            # named differently
-            if app_yaml.name == "app.yaml":
-                app_yaml_hidden = app_yaml.with_stem(f".{app_yaml.stem}")
-                app_yaml.rename(app_yaml_hidden)
-
-        elif app_yaml.name != "app.yaml":
-            # No substitution is used, but an different app.yaml name
-            additional_args = [f"--appyaml={app_yaml_tmp.resolve()}", *additional_args]
+        if "appyaml_substitition" in conf:
+            echo_warning('The config key "appyaml_substitition" is deprecated, rename it to "appyaml_substitution"')
 
         try:
+            # "appyaml_substitition" is the deprecated misspelling of the key, existing project.json files use it
+            if appyaml_substitution := conf.get("appyaml_substitution", conf.get("appyaml_substitition")):
+                susbtitutions = {
+                    "$PROJECT_ID": conf["application_name"],
+                    "$PROJECT_VERSION": version,
+                    "$CLI_PROFILE": profile,
+                }
+                if isinstance(appyaml_substitution, dict):
+                    susbtitutions |= appyaml_substitution
+
+                new_content = app_yaml.read_text()
+                for pattern, replacment in susbtitutions.items():
+                    # Not converted: str() of a JSON true, null or list is not what app.yaml would need.
+                    if not isinstance(replacment, str):
+                        echo_fatal(
+                            f"appyaml_substitution: the value for {pattern!r} must be a string, "
+                            f"not {type(replacment).__name__}"
+                        )
+                    new_content = new_content.replace(pattern, replacment)
+                app_yaml_tmp = app_yaml.with_stem(f"app{time.time_ns()}.tmp")
+                app_yaml_tmp.write_text(new_content)
+                additional_args = [f"--appyaml={app_yaml_tmp.resolve()}", *additional_args]
+
+                # Sadly the --appyaml does only work if the deploy dir does not contain an app.yaml,
+                # thefore we make it "hidden" for the gcloud CLI if there is "app.yaml" is not
+                # named differently
+                if app_yaml.name == "app.yaml":
+                    if app_yaml_leftover.exists():
+                        echo_fatal(
+                            f"{app_yaml_leftover} already exists and would be overwritten. "
+                            f"Compare it with {app_yaml}, then remove it."
+                        )
+                    app_yaml_hidden = app_yaml.rename(app_yaml_leftover)
+
+            elif app_yaml.name != "app.yaml":
+                # No substitution is used, but an different app.yaml name
+                additional_args = [f"--appyaml={app_yaml.resolve()}", *additional_args]
+
             deploy_argv = [
                 "gcloud",
                 "app",
@@ -536,15 +572,15 @@ def deploy(action, profile, name, ext, yes, skip_checks: bool, database, additio
             ]
             if yes:
                 deploy_argv.append("-q")
-            subprocess.run(deploy_argv, check=False)
+            _run_deploy(deploy_argv)
         finally:
             if app_yaml_tmp is not None:
-                app_yaml_tmp.unlink()
+                app_yaml_tmp.unlink(missing_ok=True)
             if app_yaml_hidden is not None:
                 app_yaml_hidden.rename(app_yaml)
 
     elif action == "cloudfunction":
-        subprocess.run(build_deploy_command(name, conf["gcloud"]), check=False)
+        _run_deploy(build_deploy_command(name, conf["gcloud"]))
 
     else:
         if action not in ["index", "queue", "cron"]:
@@ -614,7 +650,7 @@ def deploy(action, profile, name, ext, yes, skip_checks: bool, database, additio
             ]
         if yes:
             deploy_argv.append("-q")
-        subprocess.run(deploy_argv, check=False)
+        _run_deploy(deploy_argv)
 
 
 def build_deploy_command(name, conf):
